@@ -1,0 +1,7 @@
+.build/
+debug/
+*.png
+!.developer/docs/*.png
+
+/EZGame.app/
+/.access/
