@@ -1,35 +1,34 @@
 # EZGame Preview
 
-Приложение для Mac читает вопрос с вариантами ответа по жесту на трекпаде. Распознанный текст вопроса и варианты отправляются в Claude Code через учётную запись пользователя. Когда ответ готов, трекпад подаёт сигнал. Ответ также доступен в журнале приложения.
+EZGame Preview reads a multiple-choice question when you draw a circle on your trackpad. It sends the question and its choices to Claude Code using your signed-in account. When the answer is ready, the trackpad pulses. Move the pointer across the choices to feel a short tick on each answer Claude selected, or read the answer in the session log.
 
-## Первый запуск
+## First launch
 
-1. Скачайте проект через **Code → Download ZIP** и распакуйте архив. Откройте **EZGame Preview.app** в Finder. Готовая сборка рассчитана на Mac с Apple Silicon и macOS 14 или новее. Для виброотклика нужен трекпад с поддержкой тактильной отдачи.
-2. Установите Claude Code и войдите в свою учётную запись. Проверить вход можно, запустив `claude` в Терминале. Ключ доступа EZGame для этой версии не требуется.
-3. Откройте вкладку **Scan**. Разрешите приложению **Accessibility** в настройках конфиденциальности macOS. Если вы выбрали режим со скриншотами, дайте также разрешение на запись экрана. Если macOS предложит перезапустить приложение, сделайте это.
+1. On an Apple Silicon Mac running macOS 14 or later, choose **Code → Download ZIP** on GitHub. Unzip the download and open **EZGame Preview.app** in Finder. Haptic feedback requires a compatible trackpad.
+2. Install Claude Code and run `claude` in Terminal to sign in. This preview opens without an EZGame access key.
+3. In the **Scan** tab, check **Mac permissions**. Allow **Accessibility** for EZGame in System Settings. Screenshot modes also require screen recording permission. Reopen EZGame if macOS asks you to.
 
-## Как проверить на одном вопросе
+## Try a question
 
-1. Откройте страницу так, чтобы вопрос и все его варианты были видны целиком. Для первого теста подойдёт [страница-пример](.developer/Tests/fixtures/forms.html) из распакованного проекта. Откройте файл в браузере.
-2. В EZGame нажмите **Start**, включите **Caps Lock** и вернитесь к странице. Поставьте указатель чуть выше первой строки вопроса и нарисуйте одним пальцем круг на трекпаде.
-3. Дождитесь импульса готовности и проведите указателем по вариантам. На варианте, который выбрал Claude, вы почувствуете короткий отклик.
-4. Чтобы проверить, что именно было прочитано, откройте **Session log** и включите **Scan inspector** перед следующим жестом. В журнале отображаются этапы чтения, ожидания и получения ответа.
+1. Open a page with the whole question and all its choices visible. For a first test, open the included [sample question](.developer/Tests/fixtures/forms.html) in your browser. To find the file in Finder, press **⌘⇧G** inside the extracted project folder and enter `.developer/Tests/fixtures`.
+2. Click **Start** in EZGame, turn on **Caps Lock**, then return to the question. Position the pointer just above the first line and draw a one-finger circle on the trackpad.
+3. Wait for the pulse, then move the pointer over the choices. To see the text that EZGame read, turn on **Scan inspector** in **Session log** before drawing the circle.
 
-Если появляется *No complete question found*, расположите указатель над началом вопроса в той же колонке, проверьте видимость последнего варианта и повторите жест. Для вопроса внутри изображения выберите источник со скриншотом. Если вопрос прочитан, но ответ не приходит, проверьте вход в Claude Code на этом Mac.
+If the log says *No complete question found*, check that the last choice is visible and draw the circle above the question in the same column. For a question embedded in an image, choose a screenshot source in **Scan**. If the question appears in the log but no answer arrives, open `claude` in Terminal and check that your account is signed in.
 
-## Управление сессией
+## Session controls
 
-| Действие | Результат |
+| Action | Result |
 | --- | --- |
-| Выключить Caps Lock | Сканирование приостанавливается. Включите Caps Lock, чтобы продолжить активную сессию. |
-| Нажать красный крестик | Окно закрывается, текущая сессия продолжает работать. |
-| Открыть EZGame Preview в Finder повторно | Возвращается окно текущей сессии. У приложения нет собственного значка в Dock или строке меню. |
-| Нажать **Stop** | Сканирование заканчивается. |
-| Нажать **⌘Q** при активном окне EZGame | Приложение и его сканер завершаются. |
+| Turn Caps Lock off | Pauses scanning. Turn it on to resume the active session. |
+| Click the red close button | Closes the window and keeps the current session running. |
+| Open EZGame Preview again in Finder | Returns to the current session. The app has no Dock or menu bar icon of its own. |
+| Click **Stop** | Ends scanning. |
+| Press **⌘Q** with the EZGame window active | Quits the app and its scanner. |
 
-## Сборка из исходников
+## Build and test
 
-Исходники, сценарии сборки и тестовые страницы находятся в каталоге `.developer`. Для сборки нужны инструменты командной строки Xcode. Из корня репозитория выполните:
+The repository includes the ready-to-run app. To rebuild it, install the Xcode Command Line Tools and run these commands from the repository root.
 
 ```sh
 cd .developer
@@ -38,4 +37,4 @@ cd .developer
 open "../EZGame Preview.app"
 ```
 
-Сценарий сборки создаёт готовое приложение в корне проекта. Тесты проверяют распознавание жеста, чтение вопросов и вариантов, обработку ответов и работу с тестовыми страницами. Для проверок через Accessibility процессу, запускающему тесты, потребуется соответствующее разрешение.
+The tests cover gestures, question and choice detection, answer handling, and sample pages. The live Accessibility checks require Accessibility permission for the process running the tests. See the [developer guide](.developer/README.md) for CLI commands and scanner details.

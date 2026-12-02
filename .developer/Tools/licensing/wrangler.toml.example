@@ -1,9 +1,0 @@
-name = "ezgame-access"
-main = "worker.mjs"
-compatibility_date = "2025-05-01"
-workers_dev = true
-
-[[d1_databases]]
-binding = "DB"
-database_name = "ezgame-access"
-database_id = "REPLACE_WITH_DATABASE_ID"
