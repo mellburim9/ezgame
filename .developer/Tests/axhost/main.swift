@@ -33,7 +33,13 @@ final class Host: NSObject, WKNavigationDelegate {
     }
 
     func scan() {
-        guard let window = AX.frontWindow(pid: getpid()), let frame = AX.frame(of: window) else {
+        let deadline = ProcessInfo.processInfo.systemUptime + 3
+        var candidate = AX.frontWindow(pid: getpid())
+        while candidate == nil && ProcessInfo.processInfo.systemUptime < deadline {
+            Thread.sleep(forTimeInterval: 0.1)
+            candidate = AX.frontWindow(pid: getpid())
+        }
+        guard let window = candidate, let frame = AX.frame(of: window) else {
             log("ERROR could not read own window (Accessibility permission?)"); exit(2)
         }
         let focus = self.focus.map { CGPoint(x: frame.minX + $0.x, y: frame.minY + $0.y) } ?? CGPoint(x: frame.midX, y: frame.midY)

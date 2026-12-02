@@ -82,8 +82,8 @@ else
   axcheck labels-visible "" "radio" "OSI model" $osi   # <label> wrapping a visible <input type=radio>
   axcheck labels-hidden "" "radio" "OSI model" $osi    # input hidden with opacity:0, custom dot drawn instead
   axcheck labels-none "" "text" "OSI model" $osi       # input display:none, so no radio in the tree at all
-  axcheck forms 350,77 "radio" "Red Planet" "Venus|Mars|Jupiter|Saturn" --circle
-  axcheck two 275,330 "text" "pumps blood" "Liver|Lungs|Heart|Kidney" --circle
+  axcheck forms 350,54 "radio" "Red Planet" "Venus|Mars|Jupiter|Saturn" --circle
+  axcheck two 130,210 "text" "pumps blood" "Liver|Lungs|Heart|Kidney" --circle
   live=$(.build/axhost Tests/fixtures/forms.html --live)
   if [[ $live == *"SCROLLED 45,87,129,171"* && $live == *"NEW radio buttons: 4,6,7,9"* ]]; then
     echo "PASS  ax rows follow a scroll and a new question"

@@ -6,11 +6,12 @@ struct AutomatonApp: App {
     @NSApplicationDelegateAdaptor(AppDelegate.self) private var delegate
 
     var body: some Scene {
-        Window("EZGame Preview", id: "main") {
-            RootView()
+        WindowGroup("EZGame Preview", id: "main") {
+            RootView(delegate: delegate)
                 .environmentObject(delegate.runner)
                 .frame(minWidth: 800, minHeight: 600)
         }
+        .commands { CommandGroup(replacing: .newItem) {} }
         .defaultSize(width: 940, height: 680)
         .windowResizability(.contentMinSize)
     }
@@ -21,9 +22,23 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     @MainActor func applicationDidFinishLaunching(_ notification: Notification) {
         NSApp.applicationIconImage = Brand.image
+        NSApp.activate(ignoringOtherApps: true)
     }
 
+    var openMainWindow: (() -> Void)?
+
     func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool { false }
+
+    @MainActor func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows flag: Bool) -> Bool {
+        if let window = sender.windows.first(where: { $0.canBecomeMain && ($0.isVisible || $0.isMiniaturized) }) {
+            if window.isMiniaturized { window.deminiaturize(nil) }
+            window.makeKeyAndOrderFront(nil)
+        } else {
+            openMainWindow?()
+        }
+        sender.activate(ignoringOtherApps: true)
+        return false
+    }
 
     @MainActor func applicationWillTerminate(_ notification: Notification) {
         runner.terminate()
@@ -31,12 +46,18 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 }
 
 struct RootView: View {
+    let delegate: AppDelegate
+    @Environment(\.openWindow) private var openWindow
     @AppStorage("hasReadQuickStart") private var hasReadQuickStart = false
     @State private var showingGuide = false
 
     var body: some View {
         MainView(guide: { showingGuide = true })
-            .onAppear { if !hasReadQuickStart { showingGuide = true } }
+            .onAppear {
+                let open = openWindow
+                delegate.openMainWindow = { open(id: "main") }
+                if !hasReadQuickStart { showingGuide = true }
+            }
             .sheet(isPresented: $showingGuide) {
                 QuickStart { hasReadQuickStart = true; showingGuide = false }
             }
