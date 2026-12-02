@@ -210,7 +210,7 @@ final class LayoutDetector {
 
     // MARK: OCR
 
-    private func recognizeText(_ image: CGImage) -> [TextLine] {
+    func recognizeText(_ image: CGImage) -> [TextLine] {
         let request = VNRecognizeTextRequest()
         request.recognitionLevel = config.fastOCR ? .fast : .accurate
         request.usesLanguageCorrection = false   // keep "A." and "b)" as written

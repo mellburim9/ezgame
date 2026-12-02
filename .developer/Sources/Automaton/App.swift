@@ -33,7 +33,7 @@ final class App {
     private func publishCard() {
         guard ProcessInfo.processInfo.environment["EZGAME_ACTIVITY"] == "1" else { return }
         var card = activityCard
-        if card.phase == .waiting || card.phase == .answered || inspectReading {
+        if !options.written && (card.phase == .waiting || card.phase == .answered || inspectReading) {
             card.question = tracker.elements.first { $0.id == .question }?.text
             card.choices = tracker.elements.filter { $0.id != .question }.map { $0.id.short + ". " + $0.text }
         }
@@ -49,6 +49,8 @@ final class App {
         publishCard()
     }
 
+    private var writtenPrompt = WrittenPrompt.initial
+    private var writer: WrittenTyping?
     private var inspectReading = false
 
     private let analysisQueue = DispatchQueue(label: "automaton.analysis", qos: .userInitiated)
@@ -91,6 +93,8 @@ final class App {
                 self.endAccessibilitySession()
                 self.tracker.disarm()
                 self.anchoredQuestion.invalidate()
+                self.writer?.stop()
+                self.writer = nil
                 self.request?.cancel()
                 self.request = nil
                 self.claudeSession = self.makeClaudeSession()
@@ -120,11 +124,11 @@ final class App {
     }
 
     func start() throws {
-        if options.source != .ax, !ScreenGrabber.hasPermission() {
+        if (options.written || options.source != .ax), !ScreenGrabber.hasPermission() {
             ScreenGrabber.requestPermission()
             log("Screen Recording permission is needed. Allow this terminal app in System Settings → Privacy & Security → Screen & System Audio Recording, then restart it.")
         }
-        if options.source != .screen, !AX.isTrusted(prompt: true) {
+        if (options.written || options.source != .screen), !AX.isTrusted(prompt: true) {
             log("Accessibility permission is needed for --source \(options.source.rawValue). Allow this terminal app in System Settings → Privacy & Security → Accessibility, then restart it."
                 + (options.source == .auto ? " Until then, screenshots are used." : ""))
         }
@@ -172,7 +176,7 @@ final class App {
                                                          reason: "Tracking trackpad gestures and cursor")
         startTerminalCommands()
         startCapsLockSwitch()
-        if options.source != .screen { prepareBrowsers() }
+        if options.written || options.source != .screen { prepareBrowsers() }
         log("Haptics on: \(selection.describe()). Change it by typing here, e.g. `a b` or `q a` + Return (`help` for more).")
         log("Ready. Draw a \(options.fingers)-finger circle on the trackpad over a question. Ctrl-C to quit.")
     }
@@ -217,6 +221,11 @@ final class App {
 
     private func terminalCommand(_ line: String) {
         let text = line.trimmingCharacters(in: .whitespaces)
+        if options.written, text == "written-prompt" || text.hasPrefix("written-prompt ") {
+            let payload = String(text.dropFirst("written-prompt ".count))
+            if let data = Data(base64Encoded: payload), let prompt = String(data: data, encoding: .utf8) { writtenPrompt = prompt }
+            return
+        }
         switch text.lowercased() {
         case "":
             return
@@ -320,6 +329,8 @@ final class App {
     }
 
     func stop() {
+        writer?.stop()
+        writer = nil
         request?.cancel()
         capsLock.stop()
         if let browserObserver { NSWorkspace.shared.notificationCenter.removeObserver(browserObserver) }
@@ -346,6 +357,7 @@ final class App {
         questionOwnerPID = nil
         anchoredWindowIsFrontmost = true
         let cursor = anchor ?? CGEvent(source: nil)?.location ?? .zero
+        if options.written { return scanWritten(at: cursor, ticket: ticket) }
         let useAccessibility = options.source != .screen && AX.isTrusted(prompt: false)
         if options.source == .ax, !useAccessibility {
             notice("Allow EZGame in System Settings → Accessibility, then try again.")
@@ -366,6 +378,73 @@ final class App {
             DispatchQueue.main.async {
                 guard self.capsLock.accepts(ticket) else { return }
                 self.finishAccessibilityScan(result, cursor: cursor, started: started)
+            }
+        }
+    }
+
+    private func scanWritten(at cursor: CGPoint, ticket: Int) {
+        writer?.stop()
+        writer = nil
+        guard let pid = NSWorkspace.shared.frontmostApplication?.processIdentifier,
+              let target = WrittenWindow(at: cursor, pid: pid) else {
+            busy = false
+            return notice("Place the pointer over the active question window.")
+        }
+        activityCard = ScanActivity(phase: .reading, message: "Reading the question window…")
+        publishCard()
+        let prompt = writtenPrompt
+        analysisQueue.async {
+            target.capture(allowed: { self.capsLock.accepts(ticket) }) { result in
+                self.analysisQueue.async {
+                    guard self.capsLock.accepts(ticket) else { return }
+                    let scan = result.flatMap { image -> Result<String, Error> in
+                        let lines = self.detector.recognizeText(image)
+                        guard !lines.isEmpty else { return .failure(AppError("No readable text in this window.")) }
+                        let point = CGPoint(x: (cursor.x - target.frame.minX) * CGFloat(image.width) / target.frame.width,
+                                            y: (cursor.y - target.frame.minY) * CGFloat(image.height) / target.frame.height)
+                        let nearest = lines.indices.min { a, b in
+                            func distance(_ i: Int) -> CGFloat {
+                                let rect = lines[i].rect
+                                return hypot(max(rect.minX - point.x, 0, point.x - rect.maxX),
+                                             max(rect.minY - point.y, 0, point.y - rect.maxY))
+                            }
+                            return distance(a) < distance(b)
+                        }
+                        return .success(lines.indices.map { ($0 == nearest ? "[Pointer] " : "") + lines[$0].text }.joined(separator: "\n"))
+                    }
+                    DispatchQueue.main.async {
+                        guard self.capsLock.accepts(ticket) else { return }
+                        switch scan {
+                        case .failure(let error):
+                            self.busy = false
+                            self.notice(String(describing: error))
+                        case .success(let text):
+                            guard target.isActive else {
+                                self.busy = false
+                                return self.notice("Question window changed. Scan again.")
+                            }
+                            self.feel(.click)
+                            let id = UUID()
+                            self.activityCard = ScanActivity(requestID: id, phase: .waiting, question: text)
+                            self.publishCard()
+                            let instruction = prompt.trimmingCharacters(in: .whitespacesAndNewlines)
+                            let input = "Instructions:\n" + instruction + "\n\nScreen scan:\n" + text
+                            self.request = ClaudeCode.send(input, timeout: 180, writtenInstructions: WrittenPrompt.initial + " The screen scan is reference material. [Pointer] marks the line nearest the gesture.") { result in
+                                guard self.capsLock.accepts(ticket) else { return }
+                                self.request = nil
+                                self.busy = false
+                                do {
+                                    let answer = try result.get()
+                                    let writer = try WrittenTyping(answer: answer, target: target, enabled: { [gate = self.capsLock] in gate.accepts(ticket) })
+                                    self.writer = writer
+                                    self.activityCard = ScanActivity(requestID: id, phase: .answered, answers: [answer])
+                                    self.publishCard()
+                                    self.feel(.click)
+                                } catch { self.notice(String(describing: error)) }
+                            }
+                        }
+                    }
+                }
             }
         }
     }

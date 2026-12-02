@@ -10,3 +10,7 @@ struct ScanActivity: Codable, Equatable {
     var choices: [String] = []
     var answers: [String] = []
 }
+
+enum WrittenPrompt {
+    static let initial = "Answer the question at the pointer in its language. Follow the requested length. Return only the text to enter in the answer field."
+}

@@ -18,9 +18,11 @@ If the log says *No complete question found*, check that the last choice is visi
 
 ## Written answers
 
-Choose **Written Answers** in the main window. Select a subject or add one, edit its instructions, and paste a reference passage if the questions refer to a particular text. Paste or type your question, select **One word**, **Short answer**, or **Essay**, and click **Ask Claude**. Use **Copy** to copy the response.
+In **Scan → Answer mode**, select **Written answers** before starting. Use **Edit prompt** to set the instruction for Claude, such as “Answer in Spanish with one word” or “Write two paragraphs using the passage.” The prompt is saved on this Mac.
 
-Each subject keeps its own instructions and reference text on this Mac between launches. Edit or clear the passage to change what the next request includes. Each request includes the current question and subject material. Previous questions and replies are not included.
+Click **Start**, enable Caps Lock and draw a circle just above the question in the foreground window. EZGame reads that window using screen text recognition and sends the recognized text, the pointer location marker and your prompt to Claude. The first pulse confirms the scan. The second means the answer is ready to type.
+
+Click an editable answer field in the same window. Each ordinary typing key enters one character of the response, including spaces and punctuation. Typing ends at the last character. Escape, switching apps, turning Caps Lock off or stopping the session ends writing. Secure password fields are excluded. Both Accessibility and Screen Recording permissions are required.
 
 ## Session controls
 
