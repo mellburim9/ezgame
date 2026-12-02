@@ -14,6 +14,11 @@ struct AutomatonApp: App {
         .commands { CommandGroup(replacing: .newItem) {} }
         .defaultSize(width: 940, height: 680)
         .windowResizability(.contentMinSize)
+
+        Window("Written Answers", id: "written") {
+            WrittenAnswers()
+        }
+        .defaultSize(width: 720, height: 760)
     }
 }
 
@@ -30,7 +35,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool { false }
 
     @MainActor func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows flag: Bool) -> Bool {
-        if let window = sender.windows.first(where: { $0.canBecomeMain && ($0.isVisible || $0.isMiniaturized) }) {
+        if let window = sender.windows.first(where: { $0.title == "EZGame Preview" && $0.canBecomeMain && ($0.isVisible || $0.isMiniaturized) }) {
             if window.isMiniaturized { window.deminiaturize(nil) }
             window.makeKeyAndOrderFront(nil)
         } else {
@@ -123,6 +128,7 @@ private enum SettingsTab: String, CaseIterable {
 }
 
 struct MainView: View {
+    @Environment(\.openWindow) private var openWindow
     @EnvironmentObject private var runner: Runner
     @State private var settings = Settings.load()
     @State private var tab = SettingsTab.scan
@@ -169,6 +175,10 @@ struct MainView: View {
                 }.foregroundStyle(.white.opacity(0.85))
             }.foregroundStyle(.white)
             Spacer()
+            Button { openWindow(id: "written") } label: {
+                Label("Written Answers", systemImage: "square.and.pencil")
+            }
+            .buttonStyle(.plain).foregroundStyle(.white)
             Button(action: guide) { Label("Guide", systemImage: "book") }
                 .buttonStyle(.plain).foregroundStyle(.white).padding(.trailing, 8)
             Button(runner.running ? "Stop" : "Start") {

@@ -2,11 +2,6 @@ import AppKit
 import CoreGraphics
 import Foundation
 
-struct AppError: Error, CustomStringConvertible {
-    let description: String
-    init(_ description: String) { self.description = description }
-}
-
 private let clock: DateFormatter = {
     let f = DateFormatter()
     f.dateFormat = "HH:mm:ss.SSS"

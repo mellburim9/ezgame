@@ -10,7 +10,7 @@ vfs=()
 [[ -f .build/vfs.yaml ]] && vfs=(-vfsoverlay .build/vfs.yaml)
 common=(-O $vfs -swift-version 5 -target arm64-apple-macosx14.0 -module-cache-path .build/module-cache)
 
-swiftc $common -parse-as-library -module-name AutomatonGUI Sources/Automaton/ScanActivity.swift Sources/AutomatonGUI/{AutomatonApp,Runner,Settings,QuickStart}.swift \
+swiftc $common -parse-as-library -module-name AutomatonGUI Sources/Automaton/{AppError,ClaudeCode,Elements,ScanActivity}.swift Sources/AutomatonGUI/{AutomatonApp,Runner,Settings,QuickStart,WrittenAnswers}.swift \
   -framework AppKit -framework SwiftUI -framework IOKit -o .build/AutomatonApp
 
 app="../EZGame Preview.app"

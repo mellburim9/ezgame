@@ -16,6 +16,12 @@ EZGame Preview reads a multiple-choice question when you draw a circle on your t
 
 If the log says *No complete question found*, check that the last choice is visible and draw the circle above the question in the same column. For a question embedded in an image, choose a screenshot source in **Scan**. If the question appears in the log but no answer arrives, open `claude` in Terminal and check that your account is signed in.
 
+## Written answers
+
+Choose **Written Answers** in the main window. Select a subject or add one, edit its instructions, and paste a reference passage if the questions refer to a particular text. Paste or type your question, select **One word**, **Short answer**, or **Essay**, and click **Ask Claude**. Use **Copy** to copy the response.
+
+Each subject keeps its own instructions and reference text on this Mac between launches. Edit or clear the passage to change what the next request includes. Each request includes the current question and subject material. Previous questions and replies are not included.
+
 ## Session controls
 
 | Action | Result |
