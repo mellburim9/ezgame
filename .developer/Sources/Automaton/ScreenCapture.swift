@@ -43,7 +43,8 @@ enum ScreenGrabber {
     static func requestPermission() -> Bool { CGRequestScreenCaptureAccess() }
 
     /// Captures the display under `point` (global points) at full pixel resolution, without the cursor.
-    static func capture(displayContaining point: CGPoint, completion: @escaping (Result<ScreenCapture, Error>) -> Void) {
+    static func capture(displayContaining point: CGPoint, allowed: @escaping () -> Bool = { true }, completion: @escaping (Result<ScreenCapture, Error>) -> Void) {
+        guard allowed() else { return }
         var displayID: CGDirectDisplayID = 0
         var count: UInt32 = 0
         if CGGetDisplaysWithPoint(point, 1, &displayID, &count) != .success || count == 0 {
@@ -65,6 +66,7 @@ enum ScreenGrabber {
             config.showsCursor = false
             config.captureResolution = .best
 
+            guard allowed() else { return }
             SCScreenshotManager.captureImage(contentFilter: filter, configuration: config) { image, error in
                 guard let image else {
                     return completion(.failure(error ?? AppError("screenshot failed")))

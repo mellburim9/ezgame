@@ -10,6 +10,12 @@ cd "${0:A:h}"
 ./build.sh >/dev/null || exit 1
 vfs=(); [[ -f .build/vfs.yaml ]] && vfs=(-vfsoverlay .build/vfs.yaml)
 
+echo "== question reading from the gesture anchor"
+swiftc -O -swift-version 5 $vfs -module-cache-path .build/module-cache \
+  Tests/circle-reading/main.swift Sources/Automaton/{Accessibility,AccessibilityScanner,CircleQuestionReader,CircleCursorAnchor,AnchoredQuestionState,ClaudeQuestionSession,ClaudeCode,Elements,LayoutDetector,PixelBuffer,HoverTracker}.swift \
+  -o .build/reading-test || exit 1
+.build/reading-test || exit 1
+
 echo "== circle detector"
 swiftc -O -swift-version 5 $vfs -module-cache-path .build/module-cache \
   Tests/circle/main.swift Sources/Automaton/CircleDetector.swift -o .build/circle-test || exit 1
@@ -53,13 +59,13 @@ echo "annotated images: .build/fixtures/*.annotated.png"
 
 echo "== accessibility version"
 swiftc -O -swift-version 5 $vfs -module-cache-path .build/module-cache Tests/axhost/main.swift \
-  Sources/Automaton/{Accessibility,AccessibilityScanner,Elements,LayoutDetector,PixelBuffer}.swift \
+  Sources/Automaton/{Accessibility,CircleQuestionReader,AccessibilityScanner,Elements,LayoutDetector,PixelBuffer}.swift \
   -framework AppKit -framework WebKit -framework Vision -o .build/axhost || exit 1
 if [[ $(python3 -c "import ctypes;print(ctypes.CDLL('/System/Library/Frameworks/ApplicationServices.framework/ApplicationServices').AXIsProcessTrusted())") == 0 ]]; then
   echo "SKIP  needs Accessibility permission for the app running this shell"
 else
   axcheck() {  # fixture, focus (window points) or "", expected kind, expected question, expected answers
-    local out; out=$(.build/axhost Tests/fixtures/$1.html $2)
+    local out; out=$(.build/axhost Tests/fixtures/$1.html $2 ${6:-})
     local kind=$(print -r -- $out | head -1)
     # axhost prints QUESTION / ROW lines; reuse the element comparison.
     out=$(print -r -- $out | sed -E 's/^QUESTION /question on /; s/^ROW /answer_x on /')
@@ -76,6 +82,8 @@ else
   axcheck labels-visible "" "radio" "OSI model" $osi   # <label> wrapping a visible <input type=radio>
   axcheck labels-hidden "" "radio" "OSI model" $osi    # input hidden with opacity:0, custom dot drawn instead
   axcheck labels-none "" "text" "OSI model" $osi       # input display:none, so no radio in the tree at all
+  axcheck forms 350,77 "radio" "Red Planet" "Venus|Mars|Jupiter|Saturn" --circle
+  axcheck two 275,330 "text" "pumps blood" "Liver|Lungs|Heart|Kidney" --circle
   live=$(.build/axhost Tests/fixtures/forms.html --live)
   if [[ $live == *"SCROLLED 45,87,129,171"* && $live == *"NEW radio buttons: 4,6,7,9"* ]]; then
     echo "PASS  ax rows follow a scroll and a new question"

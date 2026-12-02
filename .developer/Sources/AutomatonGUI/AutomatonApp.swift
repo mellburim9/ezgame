@@ -6,21 +6,20 @@ struct AutomatonApp: App {
     @NSApplicationDelegateAdaptor(AppDelegate.self) private var delegate
 
     var body: some Scene {
-        Window("EZGame", id: "main") {
+        Window("EZGame Preview", id: "main") {
             RootView()
                 .environmentObject(delegate.runner)
-                .environmentObject(delegate.access)
-                .frame(minWidth: 660, minHeight: 640)
+                .frame(minWidth: 800, minHeight: 600)
         }
+        .defaultSize(width: 940, height: 680)
         .windowResizability(.contentMinSize)
     }
 }
 
 final class AppDelegate: NSObject, NSApplicationDelegate {
     @MainActor let runner = Runner()
-    @MainActor lazy var access = AccessSession(runner: runner)
 
-    func applicationDidFinishLaunching(_ notification: Notification) {
+    @MainActor func applicationDidFinishLaunching(_ notification: Notification) {
         NSApp.applicationIconImage = Brand.image
     }
 
@@ -31,39 +30,16 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 }
 
-/// Asks for the access code until this Mac has a valid one, then shows the settings.
 struct RootView: View {
-    @EnvironmentObject private var runner: Runner
-    @State private var entered = ""
-    @EnvironmentObject private var access: AccessSession
     @AppStorage("hasReadQuickStart") private var hasReadQuickStart = false
     @State private var showingGuide = false
 
     var body: some View {
-        ZStack {
-            if access.active {
-                MainView(logout: access.logout, guide: { showingGuide = true })
-            } else {
-                VStack(alignment: .leading, spacing: 16) {
-                    BrandMark(size: 70)
-                    Text("Sign in to EZGame").font(.title.bold())
-                    Text("Enter the access key provided by the project owner.")
-                    SecureField("Access key", text: $entered)
-                        .textFieldStyle(.roundedBorder)
-                    Button("Sign in") { access.signIn(entered.trimmingCharacters(in: .whitespacesAndNewlines)) }
-                        .keyboardShortcut(.defaultAction)
-                        .disabled(entered.isEmpty || access.checking)
-                    Button("Getting started") { showingGuide = true }
-                    Text(access.message).foregroundStyle(.secondary)
-                }.frame(width: 360).padding()
+        MainView(guide: { showingGuide = true })
+            .onAppear { if !hasReadQuickStart { showingGuide = true } }
+            .sheet(isPresented: $showingGuide) {
+                QuickStart { hasReadQuickStart = true; showingGuide = false }
             }
-        }
-        .onChange(of: access.active) { _, active in
-            if active { entered = ""; showingGuide = !hasReadQuickStart }
-        }
-        .sheet(isPresented: $showingGuide) {
-            QuickStart { hasReadQuickStart = true; showingGuide = false }
-        }
     }
 }
 
@@ -116,10 +92,19 @@ struct InfoRow<Content: View>: View {
 
 // MARK: Settings and control
 
+private let sessionGradient = LinearGradient(
+    colors: [Color(red: 0.06, green: 0.14, blue: 0.20), Color(red: 0.08, green: 0.30, blue: 0.33)],
+    startPoint: .topLeading, endPoint: .bottomTrailing
+)
+
+private enum SettingsTab: String, CaseIterable {
+    case scan = "Scan", feedback = "Feedback", more = "More"
+}
+
 struct MainView: View {
     @EnvironmentObject private var runner: Runner
     @State private var settings = Settings.load()
-    let logout: () -> Void
+    @State private var tab = SettingsTab.scan
     let guide: () -> Void
     @State private var accessibilityReady = AXIsProcessTrusted()
     @State private var captureReady = CGPreflightScreenCaptureAccess()
@@ -130,8 +115,16 @@ struct MainView: View {
             header
             Divider()
             HSplitView {
-                settingsForm.frame(minWidth: 360, idealWidth: 400)
-                logView.frame(minWidth: 260)
+                VStack(alignment: .leading, spacing: 0) {
+                    Picker("Settings", selection: $tab) {
+                        ForEach(SettingsTab.allCases, id: \.self) { Text($0.rawValue).tag($0) }
+                    }
+                    .pickerStyle(.segmented).labelsHidden().padding(16)
+                    settingsForm
+                }
+                .frame(minWidth: 380, idealWidth: 420)
+                logView.frame(minWidth: 350)
+
             }
         }
         .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in
@@ -146,28 +139,33 @@ struct MainView: View {
 
     private var header: some View {
         HStack(spacing: 12) {
-            BrandMark(size: 32)
-            Circle()
-                .fill(runner.running ? Color.green : Color.secondary.opacity(0.4))
-                .frame(width: 10, height: 10)
-                .accessibilityHidden(true)
-            Text(runner.running ? "Running: draw a circle on the trackpad over a question" : "Stopped")
-                .font(.headline)
+            BrandMark(size: 46)
+            VStack(alignment: .leading, spacing: 4) {
+                Text("EZGame").font(.system(size: 25, weight: .semibold, design: .rounded))
+                HStack(spacing: 6) {
+                    Circle().fill(runner.running ? Color.mint : Color.white.opacity(0.55)).frame(width: 7, height: 7)
+                    Text(runner.running ? "Session running" : "Session stopped").font(.subheadline)
+                }.foregroundStyle(.white.opacity(0.85))
+            }.foregroundStyle(.white)
             Spacer()
             Button(action: guide) { Label("Guide", systemImage: "book") }
+                .buttonStyle(.plain).foregroundStyle(.white).padding(.trailing, 8)
             Button(runner.running ? "Stop" : "Start") {
                 runner.running ? runner.stop() : runner.start(settings)
             }
             .disabled(runner.testing)
             .keyboardShortcut("r", modifiers: .command)
             .buttonStyle(.borderedProminent)
-            .tint(runner.running ? .red : .accentColor)
+            .controlSize(.large)
+            .tint(runner.running ? .red : .teal)
         }
-        .padding(12)
+        .padding(.horizontal, 22).padding(.vertical, 16)
+        .background(sessionGradient)
     }
 
     private var settingsForm: some View {
         Form {
+            if tab == .scan {
             Section("Mac permissions") {
                 permissionRow("Accessibility", ready: accessibilityReady, pane: "Accessibility")
                 if settings.source != .ax {
@@ -201,6 +199,8 @@ struct MainView: View {
                 }
             }
 
+            }
+            if tab == .feedback {
             Section("What gives a tick") {
                 InfoRow(info: "Tick when the cursor moves onto the question text, so you can tell where the question is.") {
                     Toggle("Question", isOn: $settings.tickQuestion)
@@ -232,10 +232,12 @@ struct MainView: View {
                     Stepper("Hover waveform: \(settings.tickID)", value: $settings.tickID, in: 1...16)
                     Stepper("Ready waveform: \(settings.clickID)", value: $settings.clickID, in: 1...16)
                 }
-                Text("During a session, turn Caps Lock on to feel pulses or off to mute them.")
+                Text("Caps Lock on enables scanning. Turn it off to pause reading, requests and haptics.")
                     .font(.caption).foregroundStyle(.secondary)
             }
 
+            }
+            if tab == .more {
             Section("Advanced") {
                 InfoRow(info: "After this long the found answers are forgotten and you need to draw the circle again. 0 means never.") {
                     Stepper("Forget answers after: \(settings.ttl == 0 ? "never" : "\(settings.ttl) s")",
@@ -256,10 +258,8 @@ struct MainView: View {
                 }
             }
 
-            Section("Access") {
-                Button("Sign out", action: logout)
-            }
 
+            }
             if runner.running {
                 Text("Apart from what gives a tick, changes apply after restarting.")
                     .font(.caption).foregroundStyle(.orange)
@@ -305,22 +305,80 @@ struct MainView: View {
     private var logView: some View {
         VStack(alignment: .leading, spacing: 0) {
             HStack {
-                Text("Log").font(.headline)
+                Label("Session log", systemImage: "waveform.path.ecg").font(.system(size: 19, weight: .semibold, design: .rounded))
                 Spacer()
                 Button("Clear") { runner.clearLog() }
             }
-            .padding(8)
-            ScrollViewReader { proxy in
-                ScrollView {
-                    Text(runner.log.isEmpty ? "Output from the tool appears here." : runner.log)
-                        .font(.system(.caption, design: .monospaced))
-                        .foregroundStyle(runner.log.isEmpty ? .secondary : .primary)
-                        .textSelection(.enabled)
+            .padding(.horizontal, 20).padding(.top, 18).padding(.bottom, 12)
+            Toggle("Scan inspector", isOn: $runner.inspectReading)
+                .help("Show the recognized question and choices.")
+                .toggleStyle(.switch).controlSize(.small).padding(.horizontal, 20).padding(.bottom, 12)
+            Divider()
+            ScrollView {
+                VStack(alignment: .leading, spacing: 14) {
+                    if runner.inspectReading || runner.activity.phase == .waiting, let question = runner.activity.question {
+                        VStack(alignment: .leading, spacing: 5) {
+                            Label("Question", systemImage: "text.quote").foregroundStyle(.secondary)
+                            Text(question).font(.headline)
+                            ForEach(runner.activity.choices.indices, id: \.self) { i in
+                                Text(runner.activity.choices[i]).font(.callout)
+                            }
+                        }
+                        Divider()
+                    }
+                    VStack(alignment: .leading, spacing: 8) {
+                    switch runner.activity.phase {
+                    case .idle:
+                        Text(runner.running ? runner.activity.message : "Click Start to begin scanning.")
+                            .foregroundStyle(.secondary)
+                    case .reading:
+                        Label(runner.activity.message, systemImage: "viewfinder").foregroundStyle(.teal)
+                    case .waiting:
+                        HStack { ProgressView().controlSize(.small); Text("Waiting for Claude’s answer…").font(.headline) }
+                            .padding(10).background(.orange.opacity(0.13), in: RoundedRectangle(cornerRadius: 8))
+                    case .answered:
+                        VStack(alignment: .leading, spacing: 6) {
+                            Label("Selected answer", systemImage: "checkmark.circle.fill").foregroundStyle(.green)
+                            Text(runner.activity.answers.joined(separator: "\n")).font(.headline)
+                        }
                         .frame(maxWidth: .infinity, alignment: .leading)
-                        .padding(8)
-                    Color.clear.frame(height: 1).id("end")
+                        .padding(12).background(.green.opacity(0.15), in: RoundedRectangle(cornerRadius: 8))
+                    case .notice:
+                        Label(runner.activity.message, systemImage: "info.circle")
+                    }
+                    }
+                    .frame(maxWidth: .infinity, alignment: .leading).padding(16)
+                    .background(Color(nsColor: .controlBackgroundColor), in: RoundedRectangle(cornerRadius: 12))
+                    .overlay(RoundedRectangle(cornerRadius: 12).stroke(Color.secondary.opacity(0.18)))
+                    DisclosureGroup("Saved log (\(runner.history.count))") {
+                        ForEach(runner.history) { record in
+                            VStack(alignment: .leading, spacing: 4) {
+                                Text(record.time.formatted(date: .abbreviated, time: .standard)).font(.caption).foregroundStyle(.secondary)
+                                switch record.card.phase {
+                                case .answered:
+                                    Label("Claude’s answer", systemImage: "checkmark.circle.fill").foregroundStyle(.green)
+                                    Text(record.card.answers.joined(separator: "\n")).font(.headline)
+                                case .waiting: Text("Waiting for Claude").foregroundStyle(.orange)
+                                default: Text(record.card.message)
+                                }
+                                if let question = record.card.question {
+                                    Text(question).font(.headline)
+                                    if record.card.phase == .waiting {
+                                        Text(record.card.choices.joined(separator: "\n")).font(.callout)
+                                    }
+                                }
+                            }.frame(maxWidth: .infinity, alignment: .leading).padding(.vertical, 4)
+                            Divider()
+                        }
+                    }
+                    DisclosureGroup("Technical details") {
+                        Text(runner.log.isEmpty ? "No diagnostics yet." : runner.log)
+                            .font(.system(.caption, design: .monospaced))
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                    }
                 }
-                .onChange(of: runner.log) { proxy.scrollTo("end", anchor: .bottom) }
+                .textSelection(.enabled)
+                .padding(18).frame(maxWidth: .infinity, alignment: .leading)
             }
             .background(Color(nsColor: .textBackgroundColor))
         }

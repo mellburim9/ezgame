@@ -23,16 +23,8 @@ object=.build/obj/CMultitouch-${config}.o
 clang $copt -c Sources/CMultitouch/CMultitouch.c -I Sources/CMultitouch/include \
   -mmacosx-version-min=14.0 -o "$object"
 
-extra=()
 output=.build/automaton
-if [[ $config == local ]]; then
-  extra=(-D LICENSED Tools/access/LocalRegistry.swift)
-  output=.build/automaton-licensed
-elif [[ $config == licensed ]]; then
-  extra=(-D LICENSED Sources/AutomatonGUI/Registry.swift .build/RegistryConfig.swift)
-  output=.build/automaton-licensed
-fi
-swiftc $extra $sopt $vfs -swift-version 5 -target arm64-apple-macosx14.0 \
+swiftc $sopt $vfs -swift-version 5 -target arm64-apple-macosx14.0 \
   -module-name Automaton -I Sources/CMultitouch/include \
   -module-cache-path .build/module-cache \
   Sources/Automaton/*.swift "$object" \

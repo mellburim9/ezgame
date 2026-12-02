@@ -22,6 +22,24 @@ struct AXAnswerGroup {
     var question: AXUIElement? = nil  // the element holding the question text, re-read like the controls
     var questionText: String? = nil
     var boxes: [AXUIElement]? = nil   // each control's own box (a <label>, an option card), if it has one
+    var fromCircle = false
+    var questionPieces: [AXUIElement] = []
+    var watchedText: [(element: AXUIElement, text: String)] = []
+
+    /// Ordered content, independent of coordinates or native node IDs.
+    var readingIdentity: [String] {
+        ([questionText ?? ""] + labels).map(CircleQuestionReader.clean)
+    }
+
+    /// Keep the exact in-flight prompt text while adopting verified fresh nodes/coordinates.
+    /// Browsers may change whitespace without changing the question or option order.
+    func rebind(to fresh: AXScanResult) -> AXScanResult? {
+        guard readingIdentity == fresh.group.readingIdentity else { return nil }
+        var rebound = fresh
+        rebound.group.questionText = questionText
+        rebound.group.labels = labels
+        return rebound
+    }
 
     /// `question` and `answer_a`, `answer_b` ... for these positions.
     func elements(rows: [CGRect], question area: CGRect?) -> [QuizElement] {
@@ -53,6 +71,7 @@ struct AXScanResult {
 ///    static text to the screenshot version's layout heuristics (exact text, no OCR).
 final class AccessibilityScanner {
     private let textDetector: LayoutDetector
+    private(set) var lastRefreshIssue: String?
 
     private static let buttonWords: Set<String> = [
         "submit", "next", "back", "previous", "continue", "check", "check answer", "skip", "clear",
@@ -61,19 +80,25 @@ final class AccessibilityScanner {
 
     init(textDetector: LayoutDetector) { self.textDetector = textDetector }
 
-    func scan(at point: CGPoint, allowText: Bool) -> AXScanResult? {
+    func scan(at point: CGPoint, allowText: Bool, fromCircle: Bool = false) -> AXScanResult? {
         guard let hit = AX.element(at: point), let window = AX.window(of: hit) else { return nil }
-        return scan(window: window, focus: point, allowText: allowText)
+        return scan(window: window, focus: point, allowText: allowText, fromCircle: fromCircle)
     }
 
-    func scan(window: AXUIElement, focus: CGPoint, allowText: Bool) -> AXScanResult? {
+    func scan(window: AXUIElement, focus: CGPoint, allowText: Bool, fromCircle: Bool = false) -> AXScanResult? {
         guard let snap = snapshotWithWebContent(window) else { return nil }
+        return scan(snapshot: snap, focus: focus, allowText: allowText, fromCircle: fromCircle)
+    }
+
+    /// Separating tree acquisition from interpretation also permits deterministic regression tests.
+    func scan(snapshot snap: AXSnapshot, focus: CGPoint, allowText: Bool, fromCircle: Bool = false) -> AXScanResult? {
+        if fromCircle, snap.truncated { return nil } // Never answer from a silently incomplete tree.
         var candidates: [String] = []
 
         let window = snap.windowFrame
         let maxDistance = max(250, 0.3 * hypot(window.width, window.height))
-        var best: (score: CGFloat, group: AXAnswerGroup, rows: [CGRect], members: [Int])?
-        for (kind, members) in controlGroups(snap) {
+        var best: (score: CGFloat, group: AXAnswerGroup, rows: [CGRect], members: [Int], readingRows: [CGRect])?
+        for (kind, members) in controlGroups(snap, fromCircle: fromCircle) {
             let frames = members.map { snap.nodes[$0].frame! }
             let order = frames.indices.sorted { readingOrder(frames[$0], frames[$1]) }
             let sorted = order.map { members[$0] }
@@ -85,22 +110,70 @@ final class AccessibilityScanner {
                                  clip: snap.nodes[sorted[0]].clip)
             let area = rows.filter { !$0.isNull }.reduce(CGRect.null) { $0.union($1) }
             guard !area.isNull else { continue }
+            // Haptic bands may extend above a radio dot; question reading uses the actual label tops.
+            let readingRows = zip(boxes ?? sorted, rows).map { index, hover -> CGRect in
+                let raw = snap.nodes[index].frame!
+                return CGRect(x: hover.minX, y: raw.minY, width: hover.width, height: raw.height)
+            }
+            if fromCircle {
+                let rawArea = (boxes ?? sorted).map { snap.nodes[$0].frame! }.reduce(CGRect.null) { $0.union($1) }
+                if rawArea.contains(focus) { return nil } // Do not jump to another question from inside these answers.
+            }
             let distance = Self.distance(from: focus, to: area)
-            let score = distance + (kind == .buttons ? 80 : 0) - CGFloat(5 * min(sorted.count, 6))
+            let score: CGFloat
+            if fromCircle {
+                guard let below = CircleQuestionReader.groupScore(anchor: focus, answers: readingRows, window: window) else { continue }
+                if let container, snap.nodes[container].role == kAXRadioGroupRole,
+                   let fullGroup = snap.nodes[container].frame, !fullGroup.isEmpty {
+                    let clipped = fullGroup.intersection(snap.nodes[sorted[0]].clip)
+                    guard !clipped.isNull, clipped.height >= fullGroup.height - 2 else { continue }
+                }
+                // A clipped control/label means its complete answer is not visible.
+                let visibleMembers = boxes ?? sorted
+                guard visibleMembers.allSatisfy({ i in
+                    guard let full = snap.nodes[i].frame, let visible = snap.nodes[i].visible else { return false }
+                    return visible.height >= full.height - 2 && visible.width >= full.width - 2
+                }) else { continue }
+                score = below + (kind == .buttons ? 0.1 : 0)
+            } else {
+                score = distance + (kind == .buttons ? 80 : 0) - CGFloat(5 * min(sorted.count, 6))
+            }
             let labels = zip(sorted, rows).map { label(for: $0.0, row: $0.1, in: snap) }
             candidates.append(String(format: "%@ x%d, %.0f pt from cursor: %@", kind.rawValue, sorted.count, distance,
                                      labels.map { "\"\($0.prefix(24))\"" }.joined(separator: ", ")))
-            guard distance <= maxDistance, best == nil || score < best!.score else { continue }
+            guard (fromCircle || distance <= maxDistance), best == nil || score < best!.score else { continue }
             let group = AXAnswerGroup(kind: kind, controls: sorted.map { snap.nodes[$0].element }, labels: labels,
                                       container: container.map { snap.nodes[$0].element },
                                       viewport: viewport.map { snap.nodes[$0].element },
                                       window: snap.window, focus: focus,
                                       boxes: boxes.map { $0.map { snap.nodes[$0].element } })
-            best = (score, group, rows, sorted)
+            best = (score, group, rows, sorted, readingRows)
         }
         if var best {
             var area: CGRect?
-            if let q = findQuestion(members: best.members, rows: best.rows, in: snap) {
+            if fromCircle {
+                guard CircleQuestionReader.usableAnswers(best.group.labels) else { return nil }
+                let fragments = snap.nodes.indices.compactMap { i -> CircleQuestionReader.Fragment? in
+                    let node = snap.nodes[i]
+                    guard node.role == kAXStaticTextRole, node.visible != nil, let frame = node.frame else { return nil }
+                    return .init(id: i, text: node.text, rect: frame)
+                }
+                guard let question = CircleQuestionReader.read(anchor: focus, answers: best.readingRows,
+                                                               fragments: fragments, window: window) else { return nil }
+                best.group.fromCircle = true
+                best.group.questionText = question.text
+                best.group.questionPieces = question.sourceIDs.map { snap.nodes[$0].element }
+                best.group.question = best.group.questionPieces.first
+                area = Self.questionArea(question.rect, rows: best.rows, clip: snap.nodes[best.members[0]].clip)
+                // Watch both the condition and option text. A reused DOM control must not keep an old answer alive.
+                let answerArea = best.rows.reduce(CGRect.null) { $0.union($1) }
+                let watchIDs = Set(question.sourceIDs).union(snap.nodes.indices.filter { i in
+                    let n = snap.nodes[i]
+                    return (n.role == kAXStaticTextRole || best.members.contains(i)) && !n.text.isEmpty
+                        && n.visible.map { answerArea.contains(CGPoint(x: $0.midX, y: $0.midY)) } == true
+                })
+                best.group.watchedText = watchIDs.sorted().map { (snap.nodes[$0].element, snap.nodes[$0].text) }
+            } else if let q = findQuestion(members: best.members, rows: best.rows, in: snap) {
                 best.group.question = snap.nodes[q.node].element
                 best.group.questionText = q.text
                 area = Self.questionArea(snap.nodes[q.node].visible!, rows: best.rows, clip: snap.nodes[best.members[0]].clip)
@@ -116,6 +189,7 @@ final class AccessibilityScanner {
             let n = snap.nodes[i]
             guard n.role == kAXStaticTextRole, let v = n.visible else { return false }
             return v.height >= 4 && v.height <= 120 && !n.text.isEmpty
+                && (!fromCircle || v.minY >= focus.y - CircleQuestionReader.topAllowance)
         }
         // The outermost element holding nothing but this one text is its card / tile / box, if any.
         var textCounts: [Int: Int] = [:]
@@ -138,6 +212,22 @@ final class AccessibilityScanner {
                                           focus: CGPoint(x: focus.x - origin.x, y: focus.y - origin.y), pixels: nil)
         candidates += result.candidates.map { "text \($0)" }
         guard !result.rows.isEmpty else { return nil }
+        if fromCircle {
+            let rows = result.rows.map { $0.rect.offsetBy(dx: origin.x, dy: origin.y) }
+            let fragments = snap.nodes.indices.compactMap { i -> CircleQuestionReader.Fragment? in
+                guard snap.nodes[i].role == kAXStaticTextRole, snap.nodes[i].visible != nil, let rect = snap.nodes[i].frame else { return nil }
+                return .init(id: i, text: snap.nodes[i].text, rect: rect)
+            }
+            guard CircleQuestionReader.usableAnswers(result.rows.map(\.text)),
+                  let question = CircleQuestionReader.read(anchor: focus, answers: rows, fragments: fragments, window: window) else { return nil }
+            var group = AXAnswerGroup(kind: .text, controls: [], labels: result.rows.map(\.text),
+                                      container: nil, viewport: nil, window: snap.window, focus: focus)
+            group.fromCircle = true
+            group.questionText = question.text
+            group.questionPieces = question.sourceIDs.map { snap.nodes[$0].element }
+            return AXScanResult(group: group, rows: rows, question: question.rect, nodeCount: snap.nodes.count,
+                                seconds: snap.seconds, candidates: candidates)
+        }
         let group = AXAnswerGroup(kind: .text, controls: [], labels: result.rows.map(\.text), container: nil,
                                   viewport: nil, window: snap.window, focus: focus, question: nil,
                                   questionText: result.question?.text)
@@ -149,23 +239,56 @@ final class AccessibilityScanner {
     /// Re-reads the controls' current positions (and the question's). nil means they're gone (new
     /// page, closed window): scan again. Text results have no live elements, so they always need a new scan.
     func refresh(_ group: AXAnswerGroup) -> [QuizElement]? {
-        guard group.kind != .text, let windowFrame = AX.frame(of: group.window) else { return nil }
+        lastRefreshIssue = nil
+        guard group.kind != .text, let windowFrame = AX.frame(of: group.window) else {
+            lastRefreshIssue = "window geometry unavailable"
+            return nil
+        }
+        if group.fromCircle {
+            for watched in group.watchedText {
+                guard let values = AX.attributes(watched.element, [kAXTitleAttribute, kAXDescriptionAttribute, kAXValueAttribute]) else {
+                    lastRefreshIssue = "a previously read text node is unavailable"
+                    return nil
+                }
+                let text = values.compactMap { $0 as? String }.first { !$0.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty } ?? ""
+                guard CircleQuestionReader.clean(text) == CircleQuestionReader.clean(watched.text) else {
+                    lastRefreshIssue = "text node differs: \(String(watched.text.prefix(80))) → \(String(text.prefix(80)))"
+                    return nil
+                }
+            }
+        }
         var frames: [CGRect] = []
         for control in group.controls {
-            guard let frame = AX.frame(of: control) else { return nil }
+            guard let frame = AX.frame(of: control) else {
+                lastRefreshIssue = "an answer control is unavailable"
+                return nil
+            }
             frames.append(frame)
         }
         if let boxes = group.boxes {
             frames = []
             for box in boxes {
-                guard let frame = AX.frame(of: box) else { return nil }
+                guard let frame = AX.frame(of: box) else {
+                    lastRefreshIssue = "an answer box is unavailable"
+                    return nil
+                }
                 frames.append(frame)
             }
         }
         var clip = windowFrame
         if let viewport = group.viewport, let f = AX.frame(of: viewport) { clip = clip.intersection(f) }
         let rows = Self.rows(for: frames, container: group.container.flatMap { AX.frame(of: $0) }, clip: clip)
-        let question = group.question.flatMap { AX.frame(of: $0) }.map { Self.questionArea($0, rows: rows, clip: clip) }
+        let question: CGRect?
+        if group.fromCircle {
+            let frames = group.questionPieces.compactMap { AX.frame(of: $0) }
+            guard frames.count == group.questionPieces.count, !frames.isEmpty else {
+                lastRefreshIssue = "question text geometry unavailable"
+                return nil
+            }
+            question = Self.questionArea(frames.reduce(CGRect.null) { $0.union($1) }, rows: rows, clip: clip)
+        } else {
+            question = group.question.flatMap { AX.frame(of: $0) }.map { Self.questionArea($0, rows: rows, clip: clip) }
+        }
         return group.elements(rows: rows, question: question)
     }
 
@@ -221,7 +344,7 @@ final class AccessibilityScanner {
         }
     }
 
-    private func controlGroups(_ snap: AXSnapshot) -> [(AXAnswerGroup.Kind, [Int])] {
+    private func controlGroups(_ snap: AXSnapshot, fromCircle: Bool = false) -> [(AXAnswerGroup.Kind, [Int])] {
         var result: [(AXAnswerGroup.Kind, [Int])] = []
         let kinds: [(AXAnswerGroup.Kind, (AXNode) -> Bool)] = [
             (.radio, { $0.role == kAXRadioButtonRole }),
@@ -255,7 +378,7 @@ final class AccessibilityScanner {
                 return firstShared ?? -1
             }
             for (_, group) in Dictionary(grouping: members, by: groupKey) {
-                for part in splitAtQuestions(group.sorted(), snap) where part.count >= 2 {
+                for part in splitAtQuestions(group.sorted(), snap, fromCircle: fromCircle) where part.count >= 2 {
                     let kept = kind == .buttons ? similarSized(part, snap) : part
                     if kept.count >= 2 { result.append((kind, kept)) }
                 }
@@ -311,13 +434,24 @@ final class AccessibilityScanner {
     }
 
     /// Splits controls (in document order) wherever a question line comes between two of them.
-    private func splitAtQuestions(_ members: [Int], _ snap: AXSnapshot) -> [[Int]] {
+    private func splitAtQuestions(_ members: [Int], _ snap: AXSnapshot, fromCircle: Bool = false) -> [[Int]] {
         var parts: [[Int]] = [[]]
+        let boxes = fromCircle ? answerBoxes(members, snap) : nil
         for (k, i) in members.enumerated() {
             if k > 0 {
                 let between = (members[k - 1] + 1)..<i
                 let question = between.contains { j in
-                    snap.nodes[j].role == kAXStaticTextRole && Self.looksLikeQuestion(snap.nodes[j].text)
+                    let node = snap.nodes[j]
+                    guard node.role == kAXStaticTextRole else { return false }
+                    if !fromCircle { return Self.looksLikeQuestion(node.text) }
+                    let previous = snap.nodes[boxes?[k - 1] ?? members[k - 1]]
+                    guard let previousFrame = previous.frame, let textFrame = node.visible,
+                          let nextFrame = snap.nodes[i].frame,
+                          textFrame.minY > previousFrame.maxY + 6, textFrame.maxY <= nextFrame.minY + 2,
+                          !snap.nodes[members[k - 1]].text.contains(node.text) else { return false }
+                    let text = CircleQuestionReader.clean(node.text)
+                    let numbered = text.range(of: "^(Question|Вопрос)\\s*\\d+", options: [.regularExpression, .caseInsensitive]) != nil
+                    return numbered || !CircleQuestionReader.isInterfaceText(text) && text.count >= 12
                 }
                 if question { parts.append([]) }
             }

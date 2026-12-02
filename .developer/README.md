@@ -2,9 +2,9 @@
 
 # EZGame
 
-On an Apple Silicon Mac running macOS 14 or later, extract the entire folder and open EZGame.app. Sign in with your access key, grant Accessibility access and click Start. Move the pointer over a question and draw a circle on the trackpad. A pulse signals that the answer is ready. Hovering over a selected answer produces a short tick. Requests require an installed and signed-in Claude Code CLI.
+Open EZGame Preview.app, follow Getting started, then press Start. The preview has no access key. An installed and authenticated Claude Code CLI is required for answers.
 
-Development files live in the hidden .developer folder. The Getting started guide opens after the first sign-in and is available from Guide. Closing the window keeps the active session running. Reopen it from the Dock to stop, or quit with Command-Q. Use `./build-gui.sh --local` to rebuild the current local-key edition. Remote builds use device-bound licenses. See [Remote access setup](Tools/licensing/README.md) before building. The previously packaged local build uses its original local registry.
+Development files live in .developer. Run ./rebuild-and-open.command there to rebuild the preview.
 
 Draw a circle on the trackpad over a multiple-choice question. The Mac finds the question and its
 answer options, and from then on the trackpad gives a short haptic tick each time the cursor moves into
@@ -68,14 +68,17 @@ To ask again, type `claude` + Return in the terminal; `claude TEXT` asks with TE
 `--no-claude` turns off the automatic sending. It uses the account Claude Code is already signed in
 with (run `claude` once to sign in).
 
+## Inspect a scan
+
+The log shows a waiting indicator while Claude is answering and highlights its selection in green when ready. Enable **Scan inspector** to see the recognized question and choices in the same card. Expand **Technical details** for diagnostics. Accessibility uses the start of the circle to select a complete question below the pointer. Screenshot mode reads on-screen text with OCR. Saved log keeps the last 100 activity entries on this Mac, including recognized questions, choices and answers, across launches. Clear removes the saved history.
+
 ## Trackpad feedback
 
 Choose a pulse separately for hovering and for a completed scan or answer. The defaults are **Light · short tap** for hovering and **Firm · strong click** for completion. With the session stopped, rest a finger on the trackpad and click **Try** beside either choice. More waveforms includes all previously available settings. On hardware using the macOS fallback, each event uses its system feedback pattern.
 
-## Caps lock: haptics on and off
+## Caps Lock and scanning
 
-Caps lock is the on/off switch. Starting the app turns caps lock on, and while it's on the haptics are on.
-Press caps lock to turn it off and every haptic (ticks and clicks) is muted. Press it again to turn them back on. Quitting puts caps lock back the way it was.
+During a running session, turn Caps Lock on and draw a circle to scan. Turning it off pauses page reading and screenshot capture, cancels the local Claude request, and clears tracking. Starting or stopping the app leaves the keyboard state as you set it.
 
 Needs a Mac with a Force Touch trackpad (any MacBook since 2015, or a Magic Trackpad 2). macOS 14 or later.
 

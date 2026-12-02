@@ -283,27 +283,6 @@ func keepAlive(onExit: @escaping () -> Void) -> Never {
 // MARK: Entry point
 
 do {
-    #if LICENSED
-    let token = ProcessInfo.processInfo.environment["AUTOMATON_SESSION"] ?? ""
-    // Enter AppKit from synchronous main so its run loop can service the main dispatch queue.
-    let verified = DispatchSemaphore(value: 0)
-    var authorized = false
-    Task.detached {
-        authorized = (try? await Registry.verify(token)) == true
-        verified.signal()
-    }
-    verified.wait()
-    guard authorized else { throw AppError("Access denied") }
-    Task.detached {
-        while true {
-            try await Task.sleep(nanoseconds: 30_000_000_000)
-            guard (try? await Registry.verify(token)) == true else {
-                kill(getpid(), SIGTERM)
-                return
-            }
-        }
-    }
-    #endif
     let options = try parseOptions(Array(CommandLine.arguments.dropFirst()))
     switch options.command {
     case "help":

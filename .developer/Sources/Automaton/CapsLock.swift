@@ -1,60 +1,45 @@
+import CoreGraphics
 import Foundation
-import IOKit
-import IOKit.hidsystem
 
-/// Caps lock as the haptics on/off switch: caps lock on = haptics on. Reads and sets the lock state
-/// through the HID system (no permission needed) and polls it to notice the key being pressed.
+/// A ticket belongs to one uninterrupted period with Caps Lock on.
 final class CapsLock {
-    /// Called on the main thread when the user turns caps lock on (true) or off (false).
+    private let read: () -> Bool
+    private let lock = NSLock()
+    private var generation = 0
+    private var enabled = false
+    private var timer: DispatchSourceTimer?
     var onChange: ((Bool) -> Void)?
 
-    private var connect: io_connect_t = 0
-    private var timer: DispatchSourceTimer?
-    private var last = false
-    private var initial: Bool?
-
-    var available: Bool { connect != 0 }
-
-    init() {
-        let service = IOServiceGetMatchingService(kIOMainPortDefault, IOServiceMatching(kIOHIDSystemClass))
-        guard service != 0 else { return }
-        if IOServiceOpen(service, mach_task_self_, UInt32(kIOHIDParamConnectType), &connect) != KERN_SUCCESS { connect = 0 }
-        IOObjectRelease(service)
-        if let now = read() { last = now; initial = now }
+    init(read: @escaping () -> Bool = { CGEventSource.flagsState(.combinedSessionState).contains(.maskAlphaShift) }) {
+        self.read = read
     }
 
-    func read() -> Bool? {
-        guard available else { return nil }
-        var state = false
-        return IOHIDGetModifierLockState(connect, Int32(kIOHIDCapsLockState), &state) == KERN_SUCCESS ? state : nil
+    func ticket() -> Int? {
+        lock.lock()
+        defer { lock.unlock() }
+        let current = read()
+        if current != enabled { generation += 1; enabled = current }
+        return current ? generation : nil
     }
 
-    /// Turns caps lock on or off without reporting it through `onChange`.
-    @discardableResult
-    func set(_ on: Bool) -> Bool {
-        guard available, IOHIDSetModifierLockState(connect, Int32(kIOHIDCapsLockState), on) == KERN_SUCCESS else { return false }
-        last = on
-        return true
-    }
+    func accepts(_ value: Int) -> Bool { ticket() == value }
 
     func start() {
-        guard available, timer == nil else { return }
+        var previous = ticket()
+        onChange?(previous != nil)
         let timer = DispatchSource.makeTimerSource(queue: .main)
         timer.schedule(deadline: .now(), repeating: .milliseconds(50))
         timer.setEventHandler { [weak self] in
-            guard let self, let now = self.read(), now != self.last else { return }
-            self.last = now
-            self.onChange?(now)
+            guard let self else { return }
+            let current = self.ticket()
+            guard current != previous else { return }
+            if current != nil && previous != nil { self.onChange?(false) }
+            previous = current
+            self.onChange?(current != nil)
         }
         timer.resume()
         self.timer = timer
     }
 
-    /// Stops watching and puts caps lock back the way it was before the app started.
-    func stop() {
-        timer?.cancel()
-        timer = nil
-        if let initial { set(initial) }
-        if connect != 0 { IOServiceClose(connect); connect = 0 }
-    }
+    func stop() { timer?.cancel(); timer = nil }
 }

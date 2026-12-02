@@ -26,6 +26,35 @@ final class App {
     let detector: LayoutDetector
     let axScanner: AccessibilityScanner
     let tracker = HoverTracker()
+    private let circleCursorAnchor = CircleCursorAnchor()
+    private var questionOwnerPID: pid_t?
+    private var anchoredWindowIsFrontmost = true
+    private var anchoredQuestion = AnchoredQuestionState()
+    // Accessed only on axQueue: coalesce refreshes while rebuilding stale native nodes.
+    private var axRecoveryGeneration: Int?
+
+    private var activityCard = ScanActivity(phase: .idle)
+
+    private func publishCard() {
+        guard ProcessInfo.processInfo.environment["EZGAME_ACTIVITY"] == "1" else { return }
+        var card = activityCard
+        if card.phase == .waiting || card.phase == .answered || inspectReading {
+            card.question = tracker.elements.first { $0.id == .question }?.text
+            card.choices = tracker.elements.filter { $0.id != .question }.map { $0.id.short + ". " + $0.text }
+        }
+        guard let data = try? JSONEncoder().encode(card) else { return }
+        print(ScanActivity.prefix + String(decoding: data, as: UTF8.self))
+        fflush(stdout)
+    }
+
+    private func notice(_ message: String) {
+        claudeSession.invalidateAutomaticRequests()
+        cardKey = nil
+        activityCard = ScanActivity(phase: .notice, message: message)
+        publishCard()
+    }
+
+    private var inspectReading = false
 
     private let analysisQueue = DispatchQueue(label: "automaton.analysis", qos: .userInitiated)
     private var busy = false
@@ -46,29 +75,45 @@ final class App {
 
     /// Caps lock is the on/off switch: while haptics are on, caps lock is on; turning caps lock off
     /// mutes every haptic (ticks and clicks) until it is turned on again.
-    private let capsLock = CapsLock()
+    private let capsLock: CapsLock
     private(set) var muted = false
 
     /// Plays a haptic unless caps lock has muted them.
     private func feel(_ pattern: Haptics.Pattern) {
-        if !muted { haptics.play(pattern) }
+        if anchoredQuestion.isVerifying { return }
+        if let owner = questionOwnerPID,
+           !anchoredWindowIsFrontmost || NSWorkspace.shared.frontmostApplication?.processIdentifier != owner { return }
+        if !muted && capsLock.ticket() != nil { haptics.play(pattern) }
     }
 
-    private func startCapsLockSwitch() {
-        guard capsLock.available else {
-            return log("Caps lock switch unavailable (could not open the HID system); haptics stay on.")
-        }
-        capsLock.set(true)  // haptics start on, so caps lock does too
-        capsLock.onChange = { [weak self] on in
+    func startCapsLockSwitch() {
+        capsLock.onChange = { [weak self] enabled in
             guard let self else { return }
-            self.muted = !on
-            log(on ? "Caps lock on: haptics on." : "Caps lock off: haptics muted.")
+            self.muted = !enabled
+            if !enabled {
+                self.pendingRescan?.cancel()
+                self.expiry?.cancel()
+                self.endAccessibilitySession()
+                self.tracker.disarm()
+                self.anchoredQuestion.invalidate()
+                self.request?.cancel()
+                self.request = nil
+                self.claudeSession = self.makeClaudeSession()
+                self.cardKey = nil
+                self.lastRequestCard = nil
+                self.busy = false
+            }
+            self.activityCard = ScanActivity(phase: .notice, message: enabled
+                ? "Scanning enabled. Draw a circle above a question."
+                : "Scanning paused. Turn Caps Lock on to scan.")
+            self.publishCard()
+            log(self.activityCard.message)
         }
         capsLock.start()
-        log("Caps lock is the haptics switch: it's on now; press it to mute the haptics, again to turn them back on.")
     }
 
-    init(options: Options) throws {
+    init(options: Options, capsLock: CapsLock = CapsLock()) throws {
+        self.capsLock = capsLock
         self.options = options
         var circle = CircleDetector.Config()
         circle.fingers = options.fingers
@@ -104,11 +149,21 @@ final class App {
             let on = self.selection.contains(element.id)
             if on { self.feel(.tick) }
         }
-        touch.onCircle = { [weak self] circle, _ in
+        let anchors = circleCursorAnchor
+        let fingers = options.fingers
+        let gate = capsLock
+        touch.onFrame = { device, contacts, timestamp in
+            anchors.record(device: UInt(bitPattern: device.ref), point: gate.ticket() == nil ? nil : CGEvent(source: nil)?.location,
+                               at: timestamp, active: contacts.count == fingers)
+        }
+        touch.onCircle = { [weak self] circle, device in
+            guard let ticket = gate.ticket() else { return }
+            let anchor = anchors.point(device: UInt(bitPattern: device.ref), circleDuration: circle.duration)
             DispatchQueue.main.async {
+                guard gate.accepts(ticket) else { return }
                 log(String(format: "Circle: radius %.1f mm in %.2f s (%@)", circle.radius, circle.duration,
                            circle.clockwise ? "clockwise" : "counter-clockwise"))
-                self?.trigger()
+                self?.trigger(at: anchor, fromCircleGesture: true)
             }
         }
         try touch.start()
@@ -180,6 +235,8 @@ final class App {
                 Each new question goes to Claude Code by itself; its answer decides which answers tick.
                   claude       ask again                 claude TEXT   ask again with TEXT as the instruction
                 """)
+        case "inspect on": inspectReading = true; if activityCard.phase != .idle { publishCard() }
+        case "inspect off": inspectReading = false; if activityCard.phase != .idle { publishCard() }
         case "claude":
             sendToClaude()
         case _ where text.lowercased().hasPrefix("claude "):
@@ -191,69 +248,85 @@ final class App {
 
     // MARK: Claude Code
 
-    /// The question Claude is answering now (its default prompt) and the one waiting to go next.
+    private var request: ClaudeCode.RequestHandle?
+    private var lastRequestCard: ScanActivity?
+    private var cardKey: String?
+    private lazy var claudeSession = makeClaudeSession()
 
-    private var request: Process?
-    private var requestID = UUID()
-    /// The question last sent automatically, so rescanning the same question doesn't send it again.
-    private var lastAutoKey: String?
-
-    /// A scan found a question: unless --no-claude, send it to Claude Code in the background. Until
-    /// the reply arrives no answer ticks; then only Claude's pick does. Main thread.
-    private func questionFound(_ elements: [QuizElement]) {
-        guard !options.noClaude, let key = ClaudeCode.prompt(elements: elements) else { return }
-        guard key != lastAutoKey else { return }
-        lastAutoKey = key
-        var waiting = HapticSelection(active: [])
-        waiting.set(.question, selection.contains(.question))
-        setSelection(waiting)
-        askClaude(prompt: key, key: key, answerCount: elements.filter { $0.id != .question }.count)
-    }
-
-    /// Typed `claude [TEXT]`: sends the last question again, with TEXT as the instruction. Main thread.
-    func sendToClaude(instruction: String? = nil) {
-        let elements = tracker.lastElements
-        guard let key = ClaudeCode.prompt(elements: elements),
-              let prompt = ClaudeCode.prompt(elements: elements, instruction: instruction) else {
-            return log("Claude Code: nothing to send yet; draw a circle over a question first.")
-        }
-        askClaude(prompt: prompt, key: key, answerCount: elements.filter { $0.id != .question }.count)
-    }
-
-    /// Runs `claude -p` in the background, one at a time; a newer question waits for the running one.
-    /// The reply sets which answers tick, if it is still about the current question.
-    private func askClaude(prompt: String, key: String, answerCount: Int) {
-        if let request, request.isRunning { request.terminate() }
-        let id = UUID()
-        requestID = id
-        log("Claude Code: Sending question…")
-        request = ClaudeCode.send(prompt) { [weak self] result in
-            guard let self, self.requestID == id else { return }
-            self.request = nil
-            switch result {
-            case .failure:
-                self.lastAutoKey = nil
-                log("Claude Code: The request failed. Try asking again.")
-            case .success(let reply):
-                guard ClaudeCode.prompt(elements: self.tracker.lastElements) == key else {
-                    return log("Claude Code: that reply is for an earlier question; haptics unchanged.")
-                }
-                guard let picked = ClaudeCode.pickedAnswers(in: reply, answerCount: answerCount) else {
-                    self.lastAutoKey = nil
-                    return log("Claude Code: no ANSWER: line in the reply; haptics unchanged.")
-                }
-                // Claude's pick decides which answers tick; the question keeps its current setting.
-                var next = HapticSelection(active: Set(picked.map(ElementID.answer)))
-                next.set(.question, self.selection.contains(.question))
-                self.setSelection(next)
-                self.feel(.click)  // the answer is in
+    private func makeClaudeSession() -> ClaudeQuestionSession {
+        let session = ClaudeQuestionSession { [weak self] prompt, completion in
+            guard let self, let ticket = self.capsLock.ticket(), !self.muted else { return }
+            self.request = ClaudeCode.send(prompt) { result in
+                guard self.capsLock.accepts(ticket) else { return }
+                self.request = nil
+                completion(result)
             }
         }
+        session.onAutomaticRequest = { [weak self] in
+            guard let self else { return }
+            var waiting = HapticSelection(active: [])
+            waiting.set(.question, self.selection.contains(.question))
+            self.setSelection(waiting)
+        }
+        session.onComplete = { [weak self, weak session] request, result in
+            guard let self else { return }
+            guard self.tracker.isArmed, self.cardKey == request.key,
+                  ClaudeCode.prompt(elements: self.tracker.elements) == request.key else {
+                session?.allowAutomaticRetry(forKey: request.key)
+                return
+            }
+            switch result {
+            case .failure(let error):
+                self.notice("Unable to get an answer. Try asking again.")
+                log("Claude Code: " + String(describing: error))
+            case .success(let answer):
+                var next = HapticSelection(active: Set(answer.picked.map(ElementID.answer)))
+                next.set(.question, self.selection.contains(.question))
+                self.setSelection(next)
+                let choices = self.tracker.elements.filter { $0.id != .question }
+                self.activityCard = ScanActivity(requestID: self.lastRequestCard?.requestID, phase: .answered,
+                    answers: answer.picked.compactMap { i in
+                        guard choices.indices.contains(i) else { return nil }
+                        return choices[i].id.short + ". " + choices[i].text
+                    })
+                self.lastRequestCard = self.activityCard
+                self.publishCard()
+                if self.anchoredQuestion.key == nil || self.anchoredQuestion.answerReady(for: request.key) {
+                    self.feel(.click)
+                }
+            }
+        }
+        return session
+    }
+
+    private func submit(_ elements: [QuizElement], instruction: String? = nil, manual: Bool) {
+        guard !muted, capsLock.ticket() != nil, let key = ClaudeCode.prompt(elements: elements),
+              let prompt = ClaudeCode.prompt(elements: elements, instruction: instruction) else { return }
+        if !manual, key == cardKey, let lastRequestCard {
+            activityCard = lastRequestCard
+        } else {
+            cardKey = key
+            activityCard = ScanActivity(requestID: UUID(), phase: .waiting)
+            lastRequestCard = activityCard
+        }
+        publishCard()
+        let input = ClaudeQuestionSession.Request(prompt: prompt, key: key,
+            answerCount: elements.filter { $0.id != .question }.count)
+        if manual { claudeSession.requestManually(input) }
+        else { claudeSession.requestAutomatically(input) }
+    }
+
+    private func questionFound(_ elements: [QuizElement]) {
+        if !options.noClaude { submit(elements, manual: false) }
+    }
+
+    func sendToClaude(instruction: String? = nil) {
+        submit(tracker.elements, instruction: instruction, manual: true)
     }
 
     func stop() {
-        if let request, request.isRunning { request.terminate() }
-        capsLock.stop()  // back to how caps lock was before starting
+        request?.cancel()
+        capsLock.stop()
         if let browserObserver { NSWorkspace.shared.notificationCenter.removeObserver(browserObserver) }
         AX.restoreWebAccessibility()
         endAccessibilitySession()
@@ -265,17 +338,22 @@ final class App {
     }
 
     /// Finds the answer rows under the cursor, through Accessibility and/or a screenshot. Main thread.
-    func trigger() {
-        guard !busy else { return }
+    func trigger(at anchor: CGPoint? = nil, fromCircleGesture: Bool = false) {
+        guard !busy, !muted, let ticket = capsLock.ticket() else { return }
         busy = true
+        claudeSession.cancelQueuedAutomaticRequest()
         pendingRescan?.cancel()
         pendingRescan = nil
         endAccessibilitySession()
         tracker.disarm()
 
-        let cursor = CGEvent(source: nil)?.location ?? .zero
+        anchoredQuestion.invalidate()
+        questionOwnerPID = nil
+        anchoredWindowIsFrontmost = true
+        let cursor = anchor ?? CGEvent(source: nil)?.location ?? .zero
         let useAccessibility = options.source != .screen && AX.isTrusted(prompt: false)
         if options.source == .ax, !useAccessibility {
+            notice("Allow EZGame in System Settings → Accessibility, then try again.")
             log("Accessibility permission missing: System Settings → Privacy & Security → Accessibility.")
             feel(.nothing)
             busy = false
@@ -283,11 +361,17 @@ final class App {
         }
         guard useAccessibility else { return captureScreen(cursor: cursor) }
 
+        activityCard = ScanActivity(phase: .reading, message: "Reading the question from the page…")
+        publishCard()
         let started = Date()
         let allowText = options.source == .ax
         axQueue.async {
-            let result = self.axScanner.scan(at: cursor, allowText: allowText)
-            DispatchQueue.main.async { self.finishAccessibilityScan(result, cursor: cursor, started: started) }
+            guard self.capsLock.accepts(ticket) else { return }
+            let result = self.axScanner.scan(at: cursor, allowText: allowText, fromCircle: fromCircleGesture)
+            DispatchQueue.main.async {
+                guard self.capsLock.accepts(ticket) else { return }
+                self.finishAccessibilityScan(result, cursor: cursor, started: started)
+            }
         }
     }
 
@@ -300,7 +384,9 @@ final class App {
                            Date().timeIntervalSince(started) * 1000))
                 return captureScreen(cursor: cursor)
             }
-            log("Accessibility: no answers found.")
+            let message = "No complete question found. Draw a circle just above its first line."
+            notice(message)
+            log(message)
             feel(.click)
             feel(.nothing)
             busy = false
@@ -308,6 +394,10 @@ final class App {
         }
         feel(.click)
         busy = false
+        if result.group.fromCircle {
+            questionOwnerPID = AX.pid(of: result.group.window)
+            if let key = ClaudeCode.prompt(elements: result.elements) { anchoredQuestion.activate(key) }
+        }
         logAccessibility(result, verb: "found")
         tracker.arm(elements: result.elements)
         questionFound(result.elements)
@@ -327,10 +417,10 @@ final class App {
         endAccessibilitySession()
         axGroup = group
         let generation = axGeneration
-        guard group.kind != .text else { return }  // plain text has no live elements; rescanned on scroll
+        guard let ticket = capsLock.ticket(), group.kind != .text else { return }  // plain text has no live elements; rescanned on scroll
         let timer = DispatchSource.makeTimerSource(queue: axQueue)
         timer.schedule(deadline: .now() + 0.25, repeating: 0.25)
-        timer.setEventHandler { [weak self] in self?.refreshAccessibility(group, generation: generation) }
+        timer.setEventHandler { [weak self] in self?.refreshAccessibility(group, generation: generation, ticket: ticket) }
         timer.resume()
         axRefreshTimer = timer
     }
@@ -343,21 +433,72 @@ final class App {
     }
 
     /// Runs on axQueue.
-    private func refreshAccessibility(_ group: AXAnswerGroup, generation: Int) {
+    private func refreshAccessibility(_ group: AXAnswerGroup, generation: Int, ticket: Int) {
+        guard capsLock.accepts(ticket), axRecoveryGeneration != generation else { return }
+        if group.fromCircle {
+            let owner = AX.pid(of: group.window)
+            let app = AXUIElementCreateApplication(owner)
+            let front = AX.attribute(app, kAXFocusedWindowAttribute)
+            let active = AX.attribute(app, kAXFrontmostAttribute) as? Bool ?? false
+            if !active || front.map({ !CFEqual($0, group.window) }) == true {
+                DispatchQueue.main.async {
+                    guard self.capsLock.accepts(ticket), generation == self.axGeneration else { return }
+                    self.anchoredWindowIsFrontmost = false
+                }
+                return
+            }
+            DispatchQueue.main.async {
+                guard self.capsLock.accepts(ticket), generation == self.axGeneration else { return }
+                self.anchoredWindowIsFrontmost = true
+            }
+        }
         if let elements = axScanner.refresh(group) {
             DispatchQueue.main.async {
-                guard generation == self.axGeneration else { return }
+                guard self.capsLock.accepts(ticket), generation == self.axGeneration else { return }
                 self.tracker.update(elements: elements)
+            }
+            return
+        }
+        if group.fromCircle {
+            axRecoveryGeneration = generation
+            DispatchQueue.main.async {
+                guard self.capsLock.accepts(ticket), generation == self.axGeneration, self.tracker.isArmed else { return }
+                self.anchoredQuestion.beginVerification()
+                self.tracker.pause()
+            }
+            guard capsLock.accepts(ticket) else { return }
+            let reread = axScanner.scan(window: group.window, focus: group.focus,
+                                        allowText: options.source == .ax, fromCircle: true)
+            DispatchQueue.main.async {
+                guard self.capsLock.accepts(ticket), generation == self.axGeneration, self.tracker.isArmed else { return }
+                if let reread, let rebound = group.rebind(to: reread),
+                   let key = ClaudeCode.prompt(elements: rebound.elements), self.anchoredQuestion.accepts(key) {
+                    let notifyReady = self.anchoredQuestion.finishVerification(for: key)
+                    self.tracker.update(elements: rebound.elements)
+                    self.tracker.resume()
+                    self.beginAccessibilitySession(rebound.group)
+                    if notifyReady { self.feel(.click) }
+                    return
+                }
+                self.endAccessibilitySession()
+                self.tracker.disarm()
+                self.anchoredQuestion.invalidate()
+                self.notice("The page changed. Draw a circle above the question again.")
+                log(reread == nil
+                    ? "Could not verify the full question/options; draw a new circle. Hover feedback stopped. Nothing sent automatically."
+                    : "Question or options changed; draw a new circle above the next question. Nothing sent automatically.")
             }
             return
         }
         let result = axScanner.scan(window: group.window, focus: group.focus, allowText: options.source == .ax)
         DispatchQueue.main.async {
-            guard generation == self.axGeneration, self.tracker.isArmed else { return }
+            guard self.capsLock.accepts(ticket), generation == self.axGeneration, self.tracker.isArmed else { return }
             guard let result else {
+                self.notice("The choices are no longer visible. Scan the question again.")
                 log("Answers are gone; draw a circle to scan again.")
                 self.endAccessibilitySession()
                 self.tracker.disarm()
+                self.anchoredQuestion.invalidate()
                 return
             }
             if group.kind != .text { self.feel(.click) }  // a new question appeared
@@ -372,13 +513,18 @@ final class App {
 
     /// Takes the screenshot and finds the answer rows in it. Main thread.
     private func captureScreen(cursor: CGPoint) {
+        guard let ticket = capsLock.ticket() else { return }
+        activityCard = ScanActivity(phase: .reading, message: "Waiting for screenshot and text recognition…")
+        publishCard()
         let window = options.fullScreen ? nil : ScreenGrabber.windowFrame(containing: cursor)
         let started = Date()
-        ScreenGrabber.capture(displayContaining: cursor) { [weak self] result in
-            guard let self else { return }
+        ScreenGrabber.capture(displayContaining: cursor, allowed: { self.capsLock.accepts(ticket) }) { [weak self] result in
+            guard let self, self.capsLock.accepts(ticket) else { return }
             switch result {
             case .failure(let error):
                 DispatchQueue.main.async {
+                    guard self.capsLock.accepts(ticket) else { return }
+                    self.notice("Could not read the screen. Check Screen Recording access.")
                     log("Screenshot failed: \(error)")
                     self.busy = false
                 }
@@ -386,12 +532,13 @@ final class App {
                 self.feel(.click)
                 log(String(format: "Screenshot %dx%d px (%.1fx) in %.0f ms", capture.image.width, capture.image.height,
                            capture.scaleX, Date().timeIntervalSince(started) * 1000))
-                self.analysisQueue.async { self.analyze(capture, cursor: cursor, window: window) }
+                self.analysisQueue.async { self.analyze(capture, cursor: cursor, window: window, ticket: ticket) }
             }
         }
     }
 
-    private func analyze(_ capture: ScreenCapture, cursor: CGPoint, window: CGRect?) {
+    private func analyze(_ capture: ScreenCapture, cursor: CGPoint, window: CGRect?, ticket: Int) {
+        guard capsLock.accepts(ticket) else { return }
         // Look only inside the window under the cursor (clipped to this display) unless --full-screen.
         let full = CGRect(x: 0, y: 0, width: capture.image.width, height: capture.image.height)
         var region = full
@@ -400,7 +547,7 @@ final class App {
             if !r.isNull, r.width >= 100, r.height >= 100 { region = r }
         }
         guard let image = capture.image.cropping(to: region) else {
-            DispatchQueue.main.async { self.busy = false }
+            DispatchQueue.main.async { if self.capsLock.accepts(ticket) { self.busy = false } }
             return
         }
         let cursorPixel = capture.pixelPoint(fromGlobal: cursor)
@@ -413,14 +560,19 @@ final class App {
         let elements = QuizElement.list(question: result.question.map { ($0.text, global($0.rect)) },
                                         answers: zip(result.rows, rows).map { (text: $0.0.text, rect: $0.1) })
 
-        if let dir = options.debugDir { saveDebug(image, result: result, focus: focus, dir: dir) }
+        if capsLock.accepts(ticket), let dir = options.debugDir { saveDebug(image, result: result, focus: focus, dir: dir) }
 
         DispatchQueue.main.async {
+            guard self.capsLock.accepts(ticket) else { return }
             self.busy = false
             log(String(format: "Layout: %d text lines, %d answer rows via %@ (OCR %.0f ms, total %.0f ms)",
                        result.lines.count, rows.count, result.strategy, result.ocrSeconds * 1000, result.totalSeconds * 1000))
             if self.options.verbose { result.candidates.forEach { log("  candidate \($0)") } }
             guard !rows.isEmpty else {
+                self.notice("No answer choices found. Show the full question and scan again.")
+                if self.inspectReading {
+                    log("Scan inspector: no answer group. OCR text:\n" + result.lines.map { $0.text }.joined(separator: "\n"))
+                }
                 self.feel(.nothing)
                 return
             }
@@ -437,6 +589,7 @@ final class App {
             guard let self, self.tracker.isArmed else { return }
             self.endAccessibilitySession()
             self.tracker.disarm()
+            self.notice("Scan expired. Draw a circle to read the question again.")
             log("Rows expired; draw a circle to scan again.")
         }
         expiry = item
@@ -444,6 +597,7 @@ final class App {
     }
 
     private func handleScroll(_ event: NSEvent) {
+        guard let ticket = capsLock.ticket() else { return }
         guard event.scrollingDeltaX != 0 || event.scrollingDeltaY != 0 else { return }
         // Accessibility rows follow the page: re-read them once the scroll pauses.
         if let group = axGroup, tracker.isArmed {
@@ -452,7 +606,7 @@ final class App {
             let item = DispatchWorkItem { [weak self] in
                 guard let self else { return }
                 self.pendingRescan = nil
-                self.axQueue.async { self.refreshAccessibility(group, generation: generation) }
+                self.axQueue.async { self.refreshAccessibility(group, generation: generation, ticket: ticket) }
             }
             pendingRescan = item
             DispatchQueue.main.asyncAfter(deadline: .now() + (group.kind == .text ? 0.25 : 0.1), execute: item)

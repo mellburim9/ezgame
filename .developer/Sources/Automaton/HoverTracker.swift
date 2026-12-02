@@ -14,6 +14,7 @@ final class HoverTracker {
     private(set) var lastElements: [QuizElement] = []
     private var current: ElementID?
     private var timer: DispatchSourceTimer?
+    private(set) var isPaused = false
     /// How far (points) the cursor may stray past an element's edge before it counts as having left,
     /// so a cursor resting on a shared border doesn't buzz back and forth.
     private let hysteresis: CGFloat = 3
@@ -52,10 +53,19 @@ final class HoverTracker {
         timer = nil
         elements = []
         current = nil
+        isPaused = false
     }
+
+    /// Keep the session and its question while fresh page elements are being verified.
+    func pause() {
+        isPaused = true
+    }
+
+    func resume() { isPaused = false }
 
     /// The cursor is now at `point`: returns the element it just moved into, if it moved into one.
     func step(_ point: CGPoint) -> QuizElement? {
+        guard !isPaused else { return nil }
         if let current, let element = elements.first(where: { $0.id == current }),
            element.rect.insetBy(dx: -hysteresis, dy: -hysteresis).contains(point) { return nil }
         let entered = hit(point)

@@ -33,10 +33,10 @@ struct QuickStart: View {
                 Text("Getting started").font(.largeTitle.bold())
             }
             Divider()
-            step("key", "Sign in", "Enter the key from the project owner. Install Claude Code and sign in to it on this Mac.")
+            step("terminal", "Set up Claude Code", "Install Claude Code and sign in to it on this Mac to receive answers.")
             step("hand.raised", "Allow access", "In Mac permissions, open System Settings and allow Accessibility for EZGame. Screenshot modes also need Screen Recording. Reopen the app if macOS asks.")
-            step("circle.dashed", "Scan a question", "Click Start. Move the pointer over a question and draw a circle with one finger on the trackpad. EZGame sends the question and its answer choices to Claude Code.")
-            step("waveform", "Feel the answer", "A pulse signals that the answer is ready. Move across the choices to feel a tick on each selected answer. Try the light and firm pulses in Trackpad feedback before you start. Keep Caps Lock on during a session.")
+            step("circle.dashed", "Scan a question", "Click Start. Move the pointer onto the question or just above its first line and draw a circle with one finger on the trackpad. EZGame sends the question and its answer choices to Claude Code.")
+            step("waveform", "Feel the answer", "A pulse signals that the answer is ready. Move across the choices to feel a tick on each selected answer. Try the light and firm pulses in Trackpad feedback before you start. Turn Caps Lock on to scan or off to pause.")
             step("macwindow", "Return or stop", "Closing the window keeps an active session running. Click EZGame in the Dock to return. Stop ends the session. Command-Q quits the app.")
             HStack { Spacer(); Button("Done", action: done).keyboardShortcut(.defaultAction).buttonStyle(.borderedProminent) }
         }

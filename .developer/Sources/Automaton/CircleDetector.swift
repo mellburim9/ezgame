@@ -13,7 +13,7 @@ final class CircleDetector {
         var maxRadius = 45.0         // mm
         var minDuration = 0.2        // s
         var maxDuration = 2.5        // s
-        var requiredTurn = 2 * Double.pi * 0.86   // just over 300 degrees
+        var requiredTurn = 2 * Double.pi * 0.92   // ~330 degrees
         var maxRadiusVariation = 0.30             // stddev / mean radius
         var minConsistency = 0.85                 // share of steps going round the centre the same way
         var spacing = 0.8            // mm between resampled points
@@ -61,7 +61,7 @@ final class CircleDetector {
             guard abs(turn) >= config.requiredTurn else { continue }
 
             // A full turn of heading: is this stretch actually a circle?
-            guard let result = validate(path[i...], turn: turn) else { continue }
+            guard let result = validate(path[i...], turn: turn) else { return nil }
             lastFire = t
             path.removeAll(keepingCapacity: true)
             return result

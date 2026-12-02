@@ -1,14 +1,36 @@
 import Foundation
 
 /// Runs the `automaton` command-line tool bundled next to this app and collects what it prints.
+struct ActivityRecord: Codable, Identifiable {
+    var id = UUID()
+    var time = Date()
+    var card: ScanActivity
+}
+
 @MainActor
 final class Runner: ObservableObject {
     @Published private(set) var running = false
     @Published private(set) var testing = false
     @Published private(set) var log = ""
 
+    @Published private(set) var activity = ScanActivity(phase: .idle)
+    private static let historyKey = "scanActivityHistory.v1"
+    @Published private(set) var history: [ActivityRecord] = {
+        guard let data = UserDefaults.standard.data(forKey: Runner.historyKey) else { return [] }
+        return (try? JSONDecoder().decode([ActivityRecord].self, from: data)) ?? []
+    }()
+
+    private func record(_ card: ScanActivity) {
+        guard card.phase != .idle || !card.message.isEmpty else { return }
+        if let id = card.requestID, history.contains(where: { $0.card.requestID == id && $0.card.phase == card.phase }) { return }
+        history.insert(ActivityRecord(card: card), at: 0)
+        history = Array(history.prefix(100))
+        if let data = try? JSONEncoder().encode(history) { UserDefaults.standard.set(data, forKey: Self.historyKey) }
+    }
     private var process: Process?
-    var token = ""
+    @Published var inspectReading = false {
+        didSet { send(inspectReading ? "inspect on" : "inspect off") }
+    }
     private var input: Pipe?
 
     /// Contents/MacOS/automaton inside the app, or `automaton` next to this executable.
@@ -20,6 +42,8 @@ final class Runner: ObservableObject {
 
     func start(_ settings: Settings) {
         guard process == nil else { return }
+        activity = ScanActivity(phase: .idle)
+        log = ""
         append("▶ automaton " + settings.arguments.joined(separator: " ") + "\n")
         input = Pipe()
         process = launch(settings.arguments, input: input) { [weak self] status in
@@ -27,8 +51,16 @@ final class Runner: ObservableObject {
             self?.process = nil
             self?.input = nil
             self?.running = false
+            self?.activity = status == 0 ? ScanActivity(phase: .idle) : ScanActivity(phase: .notice, message: "Session stopped. See technical details below.")
         }
         running = process != nil
+        if running {
+            activity = ScanActivity(phase: .idle, message: settings.source == .screen
+                ? "Waiting for a screenshot. Draw a circle above the question."
+                : "Waiting for a scan. Draw a circle above the question.")
+            record(activity)
+        }
+        if inspectReading { send("inspect on") }
     }
 
     /// SIGINT, so the tool puts caps lock and browser accessibility back the way they were.
@@ -57,7 +89,11 @@ final class Runner: ObservableObject {
                          input: nil) { [weak self] _ in self?.testing = false } != nil
     }
 
-    func clearLog() { log = "" }
+    func clearLog() {
+        log = ""
+        history = []
+        UserDefaults.standard.removeObject(forKey: Self.historyKey)
+    }
 
     /// Called when the app quits.
     func terminate() {
@@ -74,27 +110,49 @@ final class Runner: ObservableObject {
         let p = Process()
         p.executableURL = tool
         p.arguments = arguments
-        p.environment = ProcessInfo.processInfo.environment.merging(["AUTOMATON_SESSION": token]) { _, new in new }
+        p.environment = ProcessInfo.processInfo.environment.merging(["EZGAME_ACTIVITY": "1"]) { _, new in new }
         let output = Pipe()
         p.standardOutput = output
         p.standardError = output
         p.standardInput = input ?? FileHandle.nullDevice
-        output.fileHandleForReading.readabilityHandler = { [weak self] handle in
-            let data = handle.availableData
-            guard !data.isEmpty else { handle.readabilityHandler = nil; return }
-            let text = String(decoding: data, as: UTF8.self)
-            Task { @MainActor in self?.append(text) }
-        }
-        p.terminationHandler = { proc in
-            let status = proc.terminationStatus
-            Task { @MainActor in onExit(status) }
-        }
         do {
             try p.run()
+            DispatchQueue.global(qos: .utility).async { [weak self] in
+                var buffer = Data()
+                let reader = output.fileHandleForReading
+                while true {
+                    let bytes = reader.availableData
+                    if bytes.isEmpty { break }
+                    buffer.append(bytes)
+                    while let newline = buffer.firstIndex(of: 10) {
+                        let line = String(decoding: buffer[..<newline], as: UTF8.self)
+                        buffer.removeSubrange(...newline)
+                        DispatchQueue.main.async { self?.receive(line) }
+                    }
+                }
+                let tail = String(decoding: buffer, as: UTF8.self)
+                p.waitUntilExit()
+                DispatchQueue.main.async {
+                    if !tail.isEmpty { self?.receive(tail) }
+                    onExit(p.terminationStatus)
+                }
+            }
             return p
         } catch {
             append("Could not start automaton: \(error.localizedDescription)\n")
             return nil
+        }
+    }
+
+    private func receive(_ line: String) {
+        if line.hasPrefix(ScanActivity.prefix) {
+            let payload = Data(line.dropFirst(ScanActivity.prefix.count).utf8)
+            if let card = try? JSONDecoder().decode(ScanActivity.self, from: payload), card != activity {
+                activity = card
+                record(card)
+            }
+        } else {
+            append(line + "\n")
         }
     }
 

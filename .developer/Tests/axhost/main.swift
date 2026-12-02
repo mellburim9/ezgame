@@ -41,7 +41,7 @@ final class Host: NSObject, WKNavigationDelegate {
         if CommandLine.arguments.contains("--dump") {
             for _ in 0..<3 { print(scanner.dump(window: window)); Thread.sleep(forTimeInterval: 1) }
         }
-        guard let result = scanner.scan(window: window, focus: focus, allowText: true) else { log("NONE"); exit(0) }
+        guard let result = scanner.scan(window: window, focus: focus, allowText: true, fromCircle: CommandLine.arguments.contains("--circle")) else { log("NONE"); exit(0) }
         log(String(format: "via %@ (%d elements, %.0f ms)", result.group.kind.rawValue, result.nodeCount, result.seconds * 1000))
         for e in result.elements {
             let r = e.rect
