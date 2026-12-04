@@ -8,9 +8,8 @@ struct WrittenWindow {
     let frame: CGRect
     let window: AXUIElement
 
-    init?(at point: CGPoint, pid: pid_t) {
-        guard let hit = AX.element(at: point), AX.pid(of: hit) == pid,
-              let window = AX.window(of: hit), let axFrame = AX.frame(of: window),
+    init?(at point: CGPoint, pid: pid_t, resolvedWindow: AXUIElement? = nil) {
+        guard let window = resolvedWindow ?? AX.element(at: point).flatMap(AX.window(of:)), let axFrame = AX.frame(of: window),
               let windows = CGWindowListCopyWindowInfo([.optionOnScreenOnly, .excludeDesktopElements], kCGNullWindowID) as? [[String: Any]] else { return nil }
         for item in windows {
             guard item[kCGWindowLayer as String] as? Int == 0,

@@ -363,41 +363,51 @@ final class App {
         let cursor = anchor ?? CGEvent(source: nil)?.location ?? .zero
         writer?.stop()
         writer = nil
-        if let field = WrittenField.at(cursor) {
-            guard ScreenGrabber.hasPermission() else {
-                ScreenGrabber.requestPermission()
-                busy = false
-                return notice("Allow Screen Recording for written answers, then scan this field again.")
-            }
-            return scanWritten(at: cursor, ticket: ticket, field: field)
-        }
-        let useAccessibility = options.source != .screen && AX.isTrusted(prompt: false)
-        if options.source == .ax, !useAccessibility {
-            notice("Allow EZGame in System Settings → Accessibility, then try again.")
-            log("Accessibility permission missing: System Settings → Privacy & Security → Accessibility.")
-            feel(.nothing)
+        let trusted = AX.isTrusted(prompt: false)
+        guard trusted else {
+            if options.source != .ax { return captureScreen(cursor: cursor) }
             busy = false
-            return
+            return notice("Allow EZGame in System Settings → Accessibility, then try again.")
         }
-        guard useAccessibility else { return captureScreen(cursor: cursor) }
-
+        let pid = NSWorkspace.shared.frontmostApplication?.processIdentifier
         activityCard = ScanActivity(phase: .reading, message: "Reading the question from the page…")
         publishCard()
         let started = Date()
         let allowText = options.source == .ax
         axQueue.async {
             guard self.capsLock.accepts(ticket) else { return }
-            let result = self.axScanner.scan(at: cursor, allowText: allowText, fromCircle: fromCircleGesture)
+            let hitWindow = AX.element(at: cursor).flatMap(AX.window(of:))
+            let window = hitWindow ?? pid.flatMap { AX.frontWindow(pid: $0) }
+            let snap = window.flatMap { self.axScanner.snapshotWithWebContent($0) }
+            var field = WrittenField.at(cursor) ?? snap.flatMap { WrittenField.nearby(in: $0, at: cursor, exact: true) }
+            let result = field == nil ? snap.flatMap {
+                fromCircleGesture ? self.axScanner.scanGesture(snapshot: $0, focus: cursor, allowText: allowText)
+                    : self.axScanner.scan(snapshot: $0, focus: cursor, allowText: allowText)
+            } : nil
+            if field == nil, let snap, snap.windowFrame.contains(cursor),
+               let nearby = WrittenField.nearby(in: snap, at: cursor, exact: false),
+               result == nil || nearby.frame.minY < (result?.question?.minY ?? -.infinity) {
+                field = nearby
+            }
+            let selectedField = field
             DispatchQueue.main.async {
                 guard self.capsLock.accepts(ticket) else { return }
+                if let field = selectedField, let window, let pid {
+                    guard ScreenGrabber.hasPermission() else {
+                        ScreenGrabber.requestPermission()
+                        self.busy = false
+                        return self.notice("Answer field found. Allow Screen Recording for EZGame, then scan it again.")
+                    }
+                    return self.scanWritten(at: cursor, ticket: ticket, field: field, window: window, pid: pid)
+                }
+                if self.options.source == .screen { return self.captureScreen(cursor: cursor) }
                 self.finishAccessibilityScan(result, cursor: cursor, started: started)
             }
         }
     }
 
-    private func scanWritten(at cursor: CGPoint, ticket: Int, field: WrittenField) {
-        guard let pid = NSWorkspace.shared.frontmostApplication?.processIdentifier,
-              let target = WrittenWindow(at: cursor, pid: pid), AX.pid(of: field.element) == pid else {
+    private func scanWritten(at cursor: CGPoint, ticket: Int, field: WrittenField, window: AXUIElement, pid: pid_t) {
+        guard let target = WrittenWindow(at: cursor, pid: pid, resolvedWindow: window), target.isActive else {
             busy = false
             return notice("Place the pointer over the active question window.")
         }
@@ -460,7 +470,7 @@ final class App {
                            Date().timeIntervalSince(started) * 1000))
                 return captureScreen(cursor: cursor)
             }
-            let message = "No complete question found. Draw a circle just above its first line."
+            let message = "No answer field or complete set of choices found here. For a written answer, click inside the blank and draw the circle there."
             notice(message)
             log(message)
             feel(.click)

@@ -47,6 +47,10 @@ final class Host: NSObject, WKNavigationDelegate {
         if CommandLine.arguments.contains("--dump") {
             for _ in 0..<3 { print(scanner.dump(window: window)); Thread.sleep(forTimeInterval: 1) }
         }
+        if CommandLine.arguments.contains("--field"), let snap = scanner.snapshotWithWebContent(window) {
+            let field = WrittenField.nearby(in: snap, at: focus, exact: true) ?? WrittenField.nearby(in: snap, at: focus, exact: false)
+            return exitAfterField(field)
+        }
         guard let result = scanner.scan(window: window, focus: focus, allowText: true, fromCircle: CommandLine.arguments.contains("--circle")) else { log("NONE"); exit(0) }
         log(String(format: "via %@ (%d elements, %.0f ms)", result.group.kind.rawValue, result.nodeCount, result.seconds * 1000))
         for e in result.elements {
@@ -55,6 +59,11 @@ final class Host: NSObject, WKNavigationDelegate {
                        r.minX - frame.minX, r.minY - frame.minY, r.width, r.height, e.text))
         }
         if CommandLine.arguments.contains("--live") { live(scanner, result, frame) }
+        exit(0)
+    }
+
+    private func exitAfterField(_ field: WrittenField?) {
+        log(field?.label ?? "NONE")
         exit(0)
     }
 

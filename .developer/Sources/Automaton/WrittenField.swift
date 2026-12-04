@@ -14,28 +14,60 @@ struct WrittenField {
             guard let element = current else { return nil }
             let role = AX.attribute(element, kAXRoleAttribute) as? String
             if role == kAXTextFieldRole || role == kAXTextAreaRole {
-                guard let frame = AX.frame(of: element), frame.contains(point),
-                      AX.attribute(element, kAXEnabledAttribute) as? Bool != false else { return nil }
-                let subrole = AX.attribute(element, kAXSubroleAttribute) as? String
-                guard subrole != kAXSecureTextFieldSubrole, subrole != kAXSearchFieldSubrole else { return nil }
-                let label = [kAXTitleAttribute, kAXDescriptionAttribute, kAXPlaceholderValueAttribute]
-                    .compactMap { AX.attribute(element, $0) as? String }
-                    .filter { !$0.isEmpty }.joined(separator: " ")
-                var ancestor: AXUIElement? = element
-                for _ in 0..<32 {
-                    guard let node = ancestor else { break }
-                    let role = AX.attribute(node, kAXRoleAttribute) as? String
-                    if role == kAXToolbarRole { return nil }
-                    if role == kAXWindowRole { break }
-                    ancestor = parent(of: node)
-                }
-                return WrittenField(element: element, frame: frame, label: label,
-                                    multiline: role == kAXTextAreaRole && frame.height >= 48 || frame.height >= 80)
+                guard let field = candidate(element, role: role), field.frame.contains(point) else { return nil }
+                return field
             }
             if role == kAXWindowRole { break }
             current = parent(of: element)
         }
         return nil
+    }
+
+    private static func candidate(_ element: AXUIElement, role: String?) -> WrittenField? {
+        guard let frame = AX.frame(of: element), !frame.isEmpty,
+              AX.attribute(element, kAXEnabledAttribute) as? Bool != false else { return nil }
+        let subrole = AX.attribute(element, kAXSubroleAttribute) as? String
+        guard subrole != kAXSecureTextFieldSubrole, subrole != kAXSearchFieldSubrole else { return nil }
+        let label = [kAXTitleAttribute, kAXDescriptionAttribute, kAXPlaceholderValueAttribute]
+            .compactMap { AX.attribute(element, $0) as? String }
+            .filter { !$0.isEmpty }.joined(separator: " ")
+        var ancestor: AXUIElement? = element
+        for _ in 0..<32 {
+            guard let node = ancestor else { break }
+            let role = AX.attribute(node, kAXRoleAttribute) as? String
+            if role == kAXToolbarRole { return nil }
+            if role == kAXWindowRole { break }
+            ancestor = parent(of: node)
+        }
+        return WrittenField(element: element, frame: frame, label: label,
+                            multiline: role == kAXTextAreaRole && frame.height >= 48 || frame.height >= 80)
+    }
+
+    /// Hit testing can return the web area while the actual input is a descendant.
+    /// Rank visible inputs geometrically; an ambiguous gap between two blanks selects neither.
+    static func nearby(in snapshot: AXSnapshot, at point: CGPoint, exact: Bool) -> WrittenField? {
+        let web = snapshot.nodes.contains { $0.role == "AXWebArea" }
+        if !exact, snapshot.nodes.contains(where: {
+            [kAXTextFieldRole, kAXTextAreaRole, kAXComboBoxRole, "AXSearchField"].contains($0.role)
+                && $0.visible?.contains(point) == true
+        }) { return nil }
+        var best: WrittenField?
+        var scores = (first: CGFloat.infinity, second: CGFloat.infinity)
+        for node in snapshot.nodes {
+            guard (!web || node.inWebContent), node.role == kAXTextFieldRole || node.role == kAXTextAreaRole,
+                  let rect = node.visible else { continue }
+            let dx = max(0, rect.minX - point.x, point.x - rect.maxX)
+            let dy = max(0, rect.minY - point.y, point.y - rect.maxY)
+            guard exact ? rect.contains(point) : (dx <= 18 && dy <= (point.y < rect.minY ? 90 : 12)),
+                  let field = candidate(node.element, role: node.role) else { continue }
+            if let best, CFEqual(best.element, field.element) { continue }
+            let score = hypot(dx * 2, dy)
+            if score < scores.first {
+                scores = (score, scores.first)
+                best = field
+            } else { scores.second = min(scores.second, score) }
+        }
+        return scores.second - scores.first > 5 ? best : nil
     }
 
     private static func parent(of element: AXUIElement) -> AXUIElement? {
