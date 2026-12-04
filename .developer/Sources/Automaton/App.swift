@@ -33,7 +33,7 @@ final class App {
     private func publishCard() {
         guard ProcessInfo.processInfo.environment["EZGAME_ACTIVITY"] == "1" else { return }
         var card = activityCard
-        if !options.written && (card.phase == .waiting || card.phase == .answered || inspectReading) {
+        if card.question == nil && (card.phase == .waiting || card.phase == .answered || inspectReading) {
             card.question = tracker.elements.first { $0.id == .question }?.text
             card.choices = tracker.elements.filter { $0.id != .question }.map { $0.id.short + ". " + $0.text }
         }
@@ -50,6 +50,7 @@ final class App {
     }
 
     private var writtenPrompt = WrittenPrompt.initial
+    private var writtenRequest: ClaudeCode.RequestHandle?
     private var writer: WrittenTyping?
     private var inspectReading = false
 
@@ -93,6 +94,8 @@ final class App {
                 self.endAccessibilitySession()
                 self.tracker.disarm()
                 self.anchoredQuestion.invalidate()
+                self.writtenRequest?.cancel()
+                self.writtenRequest = nil
                 self.writer?.stop()
                 self.writer = nil
                 self.request?.cancel()
@@ -124,11 +127,11 @@ final class App {
     }
 
     func start() throws {
-        if (options.written || options.source != .ax), !ScreenGrabber.hasPermission() {
+        if options.source != .ax, !ScreenGrabber.hasPermission() {
             ScreenGrabber.requestPermission()
             log("Screen Recording permission is needed. Allow this terminal app in System Settings → Privacy & Security → Screen & System Audio Recording, then restart it.")
         }
-        if (options.written || options.source != .screen), !AX.isTrusted(prompt: true) {
+        if !AX.isTrusted(prompt: true) {
             log("Accessibility permission is needed for --source \(options.source.rawValue). Allow this terminal app in System Settings → Privacy & Security → Accessibility, then restart it."
                 + (options.source == .auto ? " Until then, screenshots are used." : ""))
         }
@@ -176,7 +179,7 @@ final class App {
                                                          reason: "Tracking trackpad gestures and cursor")
         startTerminalCommands()
         startCapsLockSwitch()
-        if options.written || options.source != .screen { prepareBrowsers() }
+        prepareBrowsers()
         log("Haptics on: \(selection.describe()). Change it by typing here, e.g. `a b` or `q a` + Return (`help` for more).")
         log("Ready. Draw a \(options.fingers)-finger circle on the trackpad over a question. Ctrl-C to quit.")
     }
@@ -221,7 +224,7 @@ final class App {
 
     private func terminalCommand(_ line: String) {
         let text = line.trimmingCharacters(in: .whitespaces)
-        if options.written, text == "written-prompt" || text.hasPrefix("written-prompt ") {
+        if text == "written-prompt" || text.hasPrefix("written-prompt ") {
             let payload = String(text.dropFirst("written-prompt ".count))
             if let data = Data(base64Encoded: payload), let prompt = String(data: data, encoding: .utf8) { writtenPrompt = prompt }
             return
@@ -329,6 +332,7 @@ final class App {
     }
 
     func stop() {
+        writtenRequest?.cancel()
         writer?.stop()
         writer = nil
         request?.cancel()
@@ -357,7 +361,16 @@ final class App {
         questionOwnerPID = nil
         anchoredWindowIsFrontmost = true
         let cursor = anchor ?? CGEvent(source: nil)?.location ?? .zero
-        if options.written { return scanWritten(at: cursor, ticket: ticket) }
+        writer?.stop()
+        writer = nil
+        if let field = WrittenField.at(cursor) {
+            guard ScreenGrabber.hasPermission() else {
+                ScreenGrabber.requestPermission()
+                busy = false
+                return notice("Allow Screen Recording for written answers, then scan this field again.")
+            }
+            return scanWritten(at: cursor, ticket: ticket, field: field)
+        }
         let useAccessibility = options.source != .screen && AX.isTrusted(prompt: false)
         if options.source == .ax, !useAccessibility {
             notice("Allow EZGame in System Settings → Accessibility, then try again.")
@@ -382,11 +395,9 @@ final class App {
         }
     }
 
-    private func scanWritten(at cursor: CGPoint, ticket: Int) {
-        writer?.stop()
-        writer = nil
+    private func scanWritten(at cursor: CGPoint, ticket: Int, field: WrittenField) {
         guard let pid = NSWorkspace.shared.frontmostApplication?.processIdentifier,
-              let target = WrittenWindow(at: cursor, pid: pid) else {
+              let target = WrittenWindow(at: cursor, pid: pid), AX.pid(of: field.element) == pid else {
             busy = false
             return notice("Place the pointer over the active question window.")
         }
@@ -400,17 +411,8 @@ final class App {
                     let scan = result.flatMap { image -> Result<String, Error> in
                         let lines = self.detector.recognizeText(image)
                         guard !lines.isEmpty else { return .failure(AppError("No readable text in this window.")) }
-                        let point = CGPoint(x: (cursor.x - target.frame.minX) * CGFloat(image.width) / target.frame.width,
-                                            y: (cursor.y - target.frame.minY) * CGFloat(image.height) / target.frame.height)
-                        let nearest = lines.indices.min { a, b in
-                            func distance(_ i: Int) -> CGFloat {
-                                let rect = lines[i].rect
-                                return hypot(max(rect.minX - point.x, 0, point.x - rect.maxX),
-                                             max(rect.minY - point.y, 0, point.y - rect.maxY))
-                            }
-                            return distance(a) < distance(b)
-                        }
-                        return .success(lines.indices.map { ($0 == nearest ? "[Pointer] " : "") + lines[$0].text }.joined(separator: "\n"))
+                        return .success(field.context(lines: lines, window: target.frame, image: image))
+
                     }
                     DispatchQueue.main.async {
                         guard self.capsLock.accepts(ticket) else { return }
@@ -429,13 +431,13 @@ final class App {
                             self.publishCard()
                             let instruction = prompt.trimmingCharacters(in: .whitespacesAndNewlines)
                             let input = "Instructions:\n" + instruction + "\n\nScreen scan:\n" + text
-                            self.request = ClaudeCode.send(input, timeout: 180, writtenInstructions: WrittenPrompt.initial + " The screen scan is reference material. [Pointer] marks the line nearest the gesture.") { result in
+                            self.writtenRequest = ClaudeCode.send(input, timeout: 180, writtenInstructions: field.instructions) { result in
                                 guard self.capsLock.accepts(ticket) else { return }
-                                self.request = nil
+                                self.writtenRequest = nil
                                 self.busy = false
                                 do {
-                                    let answer = try result.get()
-                                    let writer = try WrittenTyping(answer: answer, target: target, enabled: { [gate = self.capsLock] in gate.accepts(ticket) })
+                                    let answer = try field.answer(from: result.get())
+                                    let writer = try WrittenTyping(answer: answer, target: target, field: field.element, enabled: { [gate = self.capsLock] in gate.accepts(ticket) })
                                     self.writer = writer
                                     self.activityCard = ScanActivity(requestID: id, phase: .answered, answers: [answer])
                                     self.publishCard()

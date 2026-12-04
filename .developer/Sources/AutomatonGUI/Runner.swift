@@ -40,13 +40,13 @@ final class Runner: ObservableObject {
         return FileManager.default.isExecutableFile(atPath: beside.path) ? beside : nil
     }
 
-    func start(_ settings: Settings, written: Bool, prompt: String) {
+    func start(_ settings: Settings, prompt: String) {
         guard process == nil else { return }
         activity = ScanActivity(phase: .idle)
         log = ""
         append("▶ automaton " + settings.arguments.joined(separator: " ") + "\n")
         input = Pipe()
-        process = launch(settings.arguments + (written ? ["--written"] : []), input: input) { [weak self] status in
+        process = launch(settings.arguments, input: input) { [weak self] status in
             self?.append("■ Stopped (exit code \(status)).\n")
             self?.process = nil
             self?.input = nil
@@ -60,7 +60,7 @@ final class Runner: ObservableObject {
                 : "Waiting for a scan. Draw a circle above the question.")
             record(activity)
         }
-        if written { updateWrittenPrompt(prompt) }
+        updateWrittenPrompt(prompt)
         if inspectReading { send("inspect on") }
     }
 

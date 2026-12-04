@@ -12,5 +12,5 @@ struct ScanActivity: Codable, Equatable {
 }
 
 enum WrittenPrompt {
-    static let initial = "Answer the question at the pointer in its language. Follow the requested length. Return only the text to enter in the answer field."
+    static let initial = "Answer for the target field in the language of the question. Follow the requested length. Return only the text to enter in the answer field."
 }

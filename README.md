@@ -18,11 +18,9 @@ If the log says *No complete question found*, check that the last choice is visi
 
 ## Written answers
 
-In **Scan → Answer mode**, select **Written answers** before starting. Use **Edit prompt** to set the instruction for Claude, such as “Answer in Spanish with one word” or “Write two paragraphs using the passage.” The prompt is saved on this Mac.
+EZGame chooses the answer type when you draw the circle. For multiple choice, point just above the question. For written answers, point inside the exact editable blank or essay box. The **Written Answers** window lets you edit the instruction sent with the scan.
 
-Click **Start**, enable Caps Lock and draw a circle just above the question in the foreground window. EZGame reads that window using screen text recognition and sends the recognized text, the pointer location marker and your prompt to Claude. The first pulse confirms the scan. The second means the answer is ready to type.
-
-Click an editable answer field in the same window. Each ordinary typing key enters one character of the response, including spaces and punctuation. Typing ends at the last character. Escape, switching apps, turning Caps Lock off or stopping the session ends writing. Secure password fields are excluded. Both Accessibility and Screen Recording permissions are required.
+The first pulse confirms the screen read. After the second pulse, click the same field and press a typing key for each character. For a worksheet with several blanks, scan each blank separately. EZGame sends its position with the surrounding text so Claude can return just the words for that blank. For a multiline box, the assignment determines whether the response should be an essay. Written answers require Accessibility and Screen Recording permission, and the target must expose an editable field to macOS.
 
 ## Session controls
 

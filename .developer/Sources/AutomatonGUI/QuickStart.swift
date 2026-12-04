@@ -37,7 +37,7 @@ struct QuickStart: View {
             step("hand.raised", "Allow access", "In Mac permissions, open System Settings and allow Accessibility for EZGame. Screenshot modes also need Screen Recording. Reopen the app if macOS asks.")
             step("circle.dashed", "Scan a question", "Click Start. Move the pointer onto the question or just above its first line and draw a circle with one finger on the trackpad. EZGame sends the question and its answer choices to Claude Code.")
             step("waveform", "Feel the answer", "A pulse signals that the answer is ready. Move across the choices to feel a tick on each selected answer. Try the light and firm pulses in Trackpad feedback before you start. Turn Caps Lock on to scan or off to pause.")
-            step("square.and.pencil", "Written answers", "In Scan, choose Written answers and edit your prompt. Draw a circle above the question. After two pulses, click its answer field and press a typing key for each character. Escape ends writing.")
+            step("square.and.pencil", "Written answers", "Point at a specific answer field and draw a circle. After two pulses, click that same field and press a typing key for each character. Escape ends writing.")
             step("macwindow", "Return or stop", "Closing the window keeps the current session running. Open EZGame Preview in Finder to return. Click Stop to end scanning, or press Command-Q with the window active to quit EZGame.")
             HStack { Spacer(); Button("Done", action: done).keyboardShortcut(.defaultAction).buttonStyle(.borderedProminent) }
         }

@@ -76,7 +76,8 @@ final class WrittenTyping {
     private var tap: CFMachPort?
     private var observer: NSObjectProtocol?
 
-    init(answer: String, target: WrittenWindow, enabled: @escaping () -> Bool) throws {
+    init(answer: String, target: WrittenWindow, field: AXUIElement, enabled: @escaping () -> Bool) throws {
+        self.field = field
         self.target = target
         self.enabled = enabled
         self.remaining = answer[...]

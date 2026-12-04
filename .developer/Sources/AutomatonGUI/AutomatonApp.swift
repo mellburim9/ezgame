@@ -129,7 +129,6 @@ private enum SettingsTab: String, CaseIterable {
 
 struct MainView: View {
     @Environment(\.openWindow) private var openWindow
-    @AppStorage("writtenScanMode") private var writtenMode = false
     @AppStorage("writtenScanPrompt") private var writtenPrompt = WrittenPrompt.initial
     @EnvironmentObject private var runner: Runner
     @State private var settings = Settings.load()
@@ -185,7 +184,7 @@ struct MainView: View {
             Button(action: guide) { Label("Guide", systemImage: "book") }
                 .buttonStyle(.plain).foregroundStyle(.white).padding(.trailing, 8)
             Button(runner.running ? "Stop" : "Start") {
-                runner.running ? runner.stop() : runner.start(settings, written: writtenMode, prompt: writtenPrompt)
+                runner.running ? runner.stop() : runner.start(settings, prompt: writtenPrompt)
             }
             .disabled(runner.testing)
             .keyboardShortcut("r", modifiers: .command)
@@ -200,22 +199,14 @@ struct MainView: View {
     private var settingsForm: some View {
         Form {
             if tab == .scan {
-            Picker("Answer mode", selection: $writtenMode) {
-                Text("Multiple choice").tag(false)
-                Text("Written answers").tag(true)
-            }.disabled(runner.running)
             Section("Mac permissions") {
                 permissionRow("Accessibility", ready: accessibilityReady, pane: "Accessibility")
-                if writtenMode || settings.source != .ax {
-                    permissionRow("Screen Recording", ready: captureReady, pane: "ScreenCapture")
-                }
+                permissionRow("Screen Recording (written answers and screenshots)", ready: captureReady, pane: "ScreenCapture")
             }
-            if writtenMode {
-                Section("Written answers") {
-                    Text("Draw a circle above the question. The first pulse confirms the screen scan. After the second pulse, click the answer field and press a typing key for each character. Escape ends writing.")
+            Section("Written answers") {
+                    Text("Point at the exact answer field and draw a circle. After the second pulse, click that field and press a typing key for each character. For multiple choice, draw the circle above the question.")
                     Button("Edit prompt") { openWindow(id: "written") }
                 }
-            } else {
             Section("Question source") {
                 InfoRow(info: "Where the question and its answers are read from.\n\nAccessibility reads the page's structure directly: fast and exact, needs only the Accessibility permission.\n\nAccessibility, then screenshot tries that first and falls back to a screenshot when the page exposes no answer controls.\n\nScreenshot + text recognition reads the pixels on screen. Works on anything visible but is slower, and needs the Screen Recording permission.") {
                     Picker("Read from", selection: $settings.source) {
@@ -236,7 +227,6 @@ struct MainView: View {
                 Text("Scanning sends the question and answer choices to Claude Code. When the answer is ready, the trackpad pulses. Hover over a selected answer to feel a short tick.")
                 Button("Ask about the last question again") { runner.askAgain() }
                     .disabled(!runner.running)
-            }
             }
             Section("Gesture") {
                 InfoRow(info: "How many fingers you use to draw the circle on the trackpad that starts a scan. More fingers make accidental scans less likely.") {
@@ -301,7 +291,6 @@ struct MainView: View {
                 InfoRow(info: "Puts every setting back to its default.") {
                     Button("Reset settings") {
                         settings = Settings()
-                        if !runner.running { writtenMode = false }
                         writtenPrompt = WrittenPrompt.initial
                     }
                 }
