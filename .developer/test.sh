@@ -84,7 +84,7 @@ else
   axcheck labels-none "" "text" "OSI model" $osi       # input display:none, so no radio in the tree at all
   axcheck forms 350,54 "radio" "Red Planet" "Venus|Mars|Jupiter|Saturn" --circle
   axcheck two 130,210 "text" "pumps blood" "Liver|Lungs|Heart|Kidney" --circle
-  for testcase in '130,126 First' '310,85 Second' '220,105 NONE' '115,23 NONE' '160,285 Essay'; do
+  for testcase in '130,126 First' '310,85 Second' '220,105 AMBIGUOUS' '115,23 NONE' '160,285 Essay' '160,195 Essay'; do
     point=${testcase%% *}
     expected=${testcase#* }
     actual=$(.build/axhost Tests/fixtures/written-fields.html "$point" --field)

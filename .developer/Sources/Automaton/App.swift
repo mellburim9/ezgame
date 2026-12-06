@@ -379,26 +379,31 @@ final class App {
             let hitWindow = AX.element(at: cursor).flatMap(AX.window(of:))
             let window = hitWindow ?? pid.flatMap { AX.frontWindow(pid: $0) }
             let snap = window.flatMap { self.axScanner.snapshotWithWebContent($0) }
-            var field = WrittenField.at(cursor) ?? snap.flatMap { WrittenField.nearby(in: $0, at: cursor, exact: true) }
-            let result = field == nil ? snap.flatMap {
-                fromCircleGesture ? self.axScanner.scanGesture(snapshot: $0, focus: cursor, allowText: allowText)
-                    : self.axScanner.scan(snapshot: $0, focus: cursor, allowText: allowText)
-            } : nil
-            if field == nil, let snap, snap.windowFrame.contains(cursor),
-               let nearby = WrittenField.nearby(in: snap, at: cursor, exact: false),
-               result == nil || nearby.frame.minY < (result?.question?.minY ?? -.infinity) {
-                field = nearby
-            }
-            let selectedField = field
+            let match = WrittenField.at(cursor).map(WrittenField.Match.field)
+                ?? snap.map { WrittenField.match(in: $0, at: cursor) } ?? .none
+            let result: AXScanResult?
+            if case .none = match, let snap, self.options.source != .screen {
+                result = fromCircleGesture ? self.axScanner.scanGesture(snapshot: snap, focus: cursor, allowText: allowText)
+                    : self.axScanner.scan(snapshot: snap, focus: cursor, allowText: allowText)
+            } else { result = nil }
             DispatchQueue.main.async {
                 guard self.capsLock.accepts(ticket) else { return }
-                if let field = selectedField, let window, let pid {
+                switch match {
+                case .field(let field):
+                    guard let window, let pid else {
+                        self.busy = false
+                        return self.notice("Could not identify the answer window. Scan the field again.")
+                    }
                     guard ScreenGrabber.hasPermission() else {
                         ScreenGrabber.requestPermission()
                         self.busy = false
                         return self.notice("Answer field found. Allow Screen Recording for EZGame, then scan it again.")
                     }
                     return self.scanWritten(at: cursor, ticket: ticket, field: field, window: window, pid: pid)
+                case .ambiguous:
+                    self.busy = false
+                    return self.notice("Two answer fields are close together. Draw the circle above the center of one field.")
+                case .none: break
                 }
                 if self.options.source == .screen { return self.captureScreen(cursor: cursor) }
                 self.finishAccessibilityScan(result, cursor: cursor, started: started)

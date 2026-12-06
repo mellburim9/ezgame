@@ -18,7 +18,7 @@ If the log says *No complete question found*, check that the last choice is visi
 
 ## Written answers
 
-EZGame chooses the answer type when you draw the circle. For multiple choice, point just above the question. For written answers, point inside the exact editable blank or essay box. The **Written Answers** window lets you edit the instruction sent with the scan.
+EZGame chooses the answer type when you draw the circle. For multiple choice, point just above the question. For written answers, start the circle just above the center of the blank or essay box, or inside it. The **Written Answers** window lets you edit the instruction sent with the scan.
 
 The first pulse confirms the screen read. After the second pulse, click the same field and press a typing key for each character. For a worksheet with several blanks, scan each blank separately. EZGame sends its position with the surrounding text so Claude can return just the words for that blank. For a multiline box, the assignment determines whether the response should be an essay. Written answers require Accessibility and Screen Recording permission, and the target must expose an editable field to macOS.
 

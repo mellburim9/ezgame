@@ -204,7 +204,7 @@ struct MainView: View {
                 permissionRow("Screen Recording (written answers and screenshots)", ready: captureReady, pane: "ScreenCapture")
             }
             Section("Written answers") {
-                    Text("Point at the exact answer field and draw a circle. After the second pulse, click that field and press a typing key for each character. For multiple choice, draw the circle above the question.")
+                    Text("Point just above the center of the answer field and draw a circle. After the second pulse, click that field and press a typing key for each character. For multiple choice, draw the circle above the question.")
                     Button("Edit prompt") { openWindow(id: "written") }
                 }
             Section("Question source") {

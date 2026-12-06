@@ -43,31 +43,39 @@ struct WrittenField {
                             multiline: role == kAXTextAreaRole && frame.height >= 48 || frame.height >= 80)
     }
 
-    /// Hit testing can return the web area while the actual input is a descendant.
-    /// Rank visible inputs geometrically; an ambiguous gap between two blanks selects neither.
-    static func nearby(in snapshot: AXSnapshot, at point: CGPoint, exact: Bool) -> WrittenField? {
+    enum Match {
+        case field(WrittenField), ambiguous, none
+    }
+
+    /// The gesture points down at an input. Text that resembles answer choices has no role in this decision.
+    static func match(in snapshot: AXSnapshot, at point: CGPoint) -> Match {
+        guard snapshot.windowFrame.contains(point) else { return .none }
         let web = snapshot.nodes.contains { $0.role == "AXWebArea" }
-        if !exact, snapshot.nodes.contains(where: {
-            [kAXTextFieldRole, kAXTextAreaRole, kAXComboBoxRole, "AXSearchField"].contains($0.role)
-                && $0.visible?.contains(point) == true
-        }) { return nil }
         var best: WrittenField?
         var scores = (first: CGFloat.infinity, second: CGFloat.infinity)
         for node in snapshot.nodes {
-            guard (!web || node.inWebContent), node.role == kAXTextFieldRole || node.role == kAXTextAreaRole,
-                  let rect = node.visible else { continue }
+            guard (!web || node.inWebContent), let rect = node.visible else { continue }
+            if [kAXRadioButtonRole, kAXCheckBoxRole, kAXComboBoxRole, "AXSearchField"].contains(node.role),
+               rect.contains(point) { return .none }
+            guard node.role == kAXTextFieldRole || node.role == kAXTextAreaRole else { continue }
+            let inside = rect.contains(point)
             let dx = max(0, rect.minX - point.x, point.x - rect.maxX)
-            let dy = max(0, rect.minY - point.y, point.y - rect.maxY)
-            guard exact ? rect.contains(point) : (dx <= 18 && dy <= (point.y < rect.minY ? 90 : 12)),
-                  let field = candidate(node.element, role: node.role) else { continue }
+            let gap = rect.minY - point.y
+            guard inside || (gap >= 0 && gap <= 120 && dx <= 18) else { continue }
+            guard let field = candidate(node.element, role: node.role) else {
+                if inside { return .none }
+                continue
+            }
+            if inside { return .field(field) }
             if let best, CFEqual(best.element, field.element) { continue }
-            let score = hypot(dx * 2, dy)
+            let score = hypot(dx * 2, gap)
             if score < scores.first {
                 scores = (score, scores.first)
                 best = field
             } else { scores.second = min(scores.second, score) }
         }
-        return scores.second - scores.first > 5 ? best : nil
+        guard let best else { return .none }
+        return scores.second - scores.first > 5 ? .field(best) : .ambiguous
     }
 
     private static func parent(of element: AXUIElement) -> AXUIElement? {
