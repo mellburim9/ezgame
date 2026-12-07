@@ -1,16 +1,18 @@
 # EZGame Preview
 
+**[Download EZGame Preview for Apple Silicon](https://raw.githubusercontent.com/mellburim9/ezgame/main/EZGame-Preview-Multiple-Choice-macOS-arm64.zip)** · Multiple Choice · macOS 14 or later
+
 EZGame Preview reads a multiple-choice question when you draw a circle on your trackpad. It sends the question and its choices to Claude Code using your signed-in account. When the answer is ready, the trackpad pulses. Move the pointer across the choices to feel a short tick on each answer Claude selected, or read the answer in the session log.
 
 ## First launch
 
-1. On an Apple Silicon Mac running macOS 14 or later, choose **Code → Download ZIP** on GitHub. Unzip the download and open **EZGame Preview.app** in Finder. Haptic feedback requires a compatible trackpad.
+1. On an Apple Silicon Mac running macOS 14 or later, download the app archive linked above. Unzip the download and open **EZGame Preview.app** in Finder. Haptic feedback requires a compatible trackpad.
 2. Install Claude Code and run `claude` in Terminal to sign in. This preview opens without an EZGame access key.
 3. In the **Scan** tab, check **Mac permissions**. Allow **Accessibility** for EZGame in System Settings. Screenshot modes also require screen recording permission. Reopen EZGame if macOS asks you to.
 
 ## Try a question
 
-1. Open a page with the whole question and all its choices visible. For a first test, open the included [sample question](.developer/Tests/fixtures/forms.html) in your browser. To find the file in Finder, press **⌘⇧G** inside the extracted project folder and enter `.developer/Tests/fixtures`.
+1. Open a page with the whole question and all its choices visible. For a first test, download the [sample question](https://raw.githubusercontent.com/mellburim9/ezgame/main/.developer/Tests/fixtures/forms.html) as an HTML file and open it in your browser.
 2. Click **Start** in EZGame, turn on **Caps Lock**, then return to the question. Position the pointer just above the first line and draw a one-finger circle on the trackpad.
 3. Wait for the pulse, then move the pointer over the choices. To see the text that EZGame read, turn on **Scan inspector** in **Session log** before drawing the circle.
 
