@@ -14,13 +14,39 @@ struct AutomatonApp: App {
         .commands { CommandGroup(replacing: .newItem) {} }
         .defaultSize(width: 940, height: 680)
         .windowResizability(.contentMinSize)
+
+        Window("Written Answers", id: "written") {
+            WrittenAnswers()
+        }
+        .defaultSize(width: 540, height: 260)
     }
 }
 
 final class AppDelegate: NSObject, NSApplicationDelegate {
     @MainActor let runner = Runner()
 
+    private var quitMonitor: Any?
+
+    @MainActor func applicationWillFinishLaunching(_ notification: Notification) {
+        NSApp.setActivationPolicy(.accessory)
+        NotificationCenter.default.addObserver(self, selector: #selector(windowBecameKey(_:)),
+                                               name: NSWindow.didBecomeKeyNotification, object: nil)
+    }
+
+    @objc private func windowBecameKey(_ notification: Notification) {
+        // A minimized window can create its own Dock tile even for an accessory app.
+        guard let window = notification.object as? NSWindow, window.styleMask.contains(.miniaturizable) else { return }
+        window.styleMask.remove(.miniaturizable)
+    }
+
     @MainActor func applicationDidFinishLaunching(_ notification: Notification) {
+        NSApp.setActivationPolicy(.accessory)
+        quitMonitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { event in
+            let modifiers = event.modifierFlags.intersection([.command, .option, .control, .shift])
+            guard modifiers == .command, event.charactersIgnoringModifiers?.lowercased() == "q" || event.keyCode == 12 else { return event }
+            NSApp.terminate(nil)
+            return nil
+        }
         NSApp.applicationIconImage = Brand.image
         NSApp.activate(ignoringOtherApps: true)
     }
@@ -30,7 +56,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool { false }
 
     @MainActor func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows flag: Bool) -> Bool {
-        if let window = sender.windows.first(where: { $0.canBecomeMain && ($0.isVisible || $0.isMiniaturized) }) {
+        if let window = sender.windows.first(where: { $0.title == "EZGame Preview" && $0.canBecomeMain && ($0.isVisible || $0.isMiniaturized) }) {
             if window.isMiniaturized { window.deminiaturize(nil) }
             window.makeKeyAndOrderFront(nil)
         } else {
@@ -41,6 +67,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     @MainActor func applicationWillTerminate(_ notification: Notification) {
+        if let quitMonitor { NSEvent.removeMonitor(quitMonitor) }
+        NotificationCenter.default.removeObserver(self)
         runner.terminate()
     }
 }
@@ -123,6 +151,8 @@ private enum SettingsTab: String, CaseIterable {
 }
 
 struct MainView: View {
+    @Environment(\.openWindow) private var openWindow
+    @AppStorage("writtenScanPrompt") private var writtenPrompt = WrittenPrompt.initial
     @EnvironmentObject private var runner: Runner
     @State private var settings = Settings.load()
     @State private var tab = SettingsTab.scan
@@ -152,6 +182,7 @@ struct MainView: View {
             accessibilityReady = AXIsProcessTrusted()
             captureReady = CGPreflightScreenCaptureAccess()
         }
+        .onChange(of: writtenPrompt) { _, value in runner.updateWrittenPrompt(value) }
         .onChange(of: settings) { old, new in
             new.save()
             if new.selection != old.selection { runner.setSelection(new.selection) }
@@ -169,10 +200,14 @@ struct MainView: View {
                 }.foregroundStyle(.white.opacity(0.85))
             }.foregroundStyle(.white)
             Spacer()
+            Button { openWindow(id: "written") } label: {
+                Label("Written Answers", systemImage: "square.and.pencil")
+            }
+            .buttonStyle(.plain).foregroundStyle(.white)
             Button(action: guide) { Label("Guide", systemImage: "book") }
                 .buttonStyle(.plain).foregroundStyle(.white).padding(.trailing, 8)
             Button(runner.running ? "Stop" : "Start") {
-                runner.running ? runner.stop() : runner.start(settings)
+                runner.running ? runner.stop() : runner.start(settings, prompt: writtenPrompt)
             }
             .disabled(runner.testing)
             .keyboardShortcut("r", modifiers: .command)
@@ -189,10 +224,12 @@ struct MainView: View {
             if tab == .scan {
             Section("Mac permissions") {
                 permissionRow("Accessibility", ready: accessibilityReady, pane: "Accessibility")
-                if settings.source != .ax {
-                    permissionRow("Screen Recording", ready: captureReady, pane: "ScreenCapture")
-                }
+                permissionRow("Screen Recording (written answers and screenshots)", ready: captureReady, pane: "ScreenCapture")
             }
+            Section("Written answers") {
+                    Text("Point just above the center of the answer field and draw a circle. After the second pulse, click that field and press a typing key for each character. For multiple choice, draw the circle above the question.")
+                    Button("Edit prompt") { openWindow(id: "written") }
+                }
             Section("Question source") {
                 InfoRow(info: "Where the question and its answers are read from.\n\nAccessibility reads the page's structure directly: fast and exact, needs only the Accessibility permission.\n\nAccessibility, then screenshot tries that first and falls back to a screenshot when the page exposes no answer controls.\n\nScreenshot + text recognition reads the pixels on screen. Works on anything visible but is slower, and needs the Screen Recording permission.") {
                     Picker("Read from", selection: $settings.source) {
@@ -275,7 +312,10 @@ struct MainView: View {
                     Toggle("Detailed log", isOn: $settings.verbose)
                 }
                 InfoRow(info: "Puts every setting back to its default.") {
-                    Button("Reset settings") { settings = Settings() }
+                    Button("Reset settings") {
+                        settings = Settings()
+                        writtenPrompt = WrittenPrompt.initial
+                    }
                 }
             }
 

@@ -90,6 +90,17 @@ final class AccessibilityScanner {
         return scan(snapshot: snap, focus: focus, allowText: allowText, fromCircle: fromCircle)
     }
 
+    func scanGesture(snapshot: AXSnapshot, focus: CGPoint, allowText: Bool) -> AXScanResult? {
+        if let result = scan(snapshot: snapshot, focus: focus, allowText: allowText, fromCircle: true) { return result }
+        guard !snapshot.truncated,
+              let local = scan(snapshot: snapshot, focus: focus, allowText: allowText),
+              let area = local.question, area.contains(focus) || local.rows.contains(where: { $0.contains(focus) }),
+              let verified = scan(snapshot: snapshot, focus: CGPoint(x: area.midX, y: area.minY - 2),
+                                  allowText: allowText, fromCircle: true),
+              verified.group.labels == local.group.labels, verified.rows == local.rows else { return nil }
+        return verified
+    }
+
     /// Separating tree acquisition from interpretation also permits deterministic regression tests.
     func scan(snapshot snap: AXSnapshot, focus: CGPoint, allowText: Bool, fromCircle: Bool = false) -> AXScanResult? {
         if fromCircle, snap.truncated { return nil } // Never answer from a silently incomplete tree.
@@ -314,7 +325,7 @@ final class AccessibilityScanner {
     /// view is an empty placeholder (WebKit), or the web area has no children (Chrome). Retry briefly.
     private(set) var webAccessibility = AX.WebAccessibility.none
 
-    private func snapshotWithWebContent(_ window: AXUIElement) -> AXSnapshot? {
+    func snapshotWithWebContent(_ window: AXUIElement) -> AXSnapshot? {
         webAccessibility = AX.enableWebAccessibility(pid: AX.pid(of: window))
         var snap = AX.snapshot(window: window)
         // Chrome takes 2-3 s to build the tree the first time it is asked (App asks early to avoid this).

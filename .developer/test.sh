@@ -59,7 +59,7 @@ echo "annotated images: .build/fixtures/*.annotated.png"
 
 echo "== accessibility version"
 swiftc -O -swift-version 5 $vfs -module-cache-path .build/module-cache Tests/axhost/main.swift \
-  Sources/Automaton/{Accessibility,CircleQuestionReader,AccessibilityScanner,Elements,LayoutDetector,PixelBuffer}.swift \
+  Sources/Automaton/{Accessibility,CircleQuestionReader,AccessibilityScanner,Elements,LayoutDetector,PixelBuffer,WrittenField}.swift \
   -framework AppKit -framework WebKit -framework Vision -o .build/axhost || exit 1
 if [[ $(python3 -c "import ctypes;print(ctypes.CDLL('/System/Library/Frameworks/ApplicationServices.framework/ApplicationServices').AXIsProcessTrusted())") == 0 ]]; then
   echo "SKIP  needs Accessibility permission for the app running this shell"
@@ -84,6 +84,13 @@ else
   axcheck labels-none "" "text" "OSI model" $osi       # input display:none, so no radio in the tree at all
   axcheck forms 350,54 "radio" "Red Planet" "Venus|Mars|Jupiter|Saturn" --circle
   axcheck two 130,210 "text" "pumps blood" "Liver|Lungs|Heart|Kidney" --circle
+  for testcase in '130,126 First' '310,85 Second' '220,105 AMBIGUOUS' '115,23 NONE' '160,285 Essay' '160,195 Essay'; do
+    point=${testcase%% *}
+    expected=${testcase#* }
+    actual=$(.build/axhost Tests/fixtures/written-fields.html "$point" --field)
+    if [[ $actual == *"$expected"* ]]; then echo "PASS  written field $point ($expected)"
+    else echo "FAIL  written field $point: $actual"; failures=$((failures + 1)); fi
+  done
   live=$(.build/axhost Tests/fixtures/forms.html --live)
   if [[ $live == *"SCROLLED 45,87,129,171"* && $live == *"NEW radio buttons: 4,6,7,9"* ]]; then
     echo "PASS  ax rows follow a scroll and a new question"

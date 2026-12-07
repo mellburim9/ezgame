@@ -75,10 +75,11 @@ enum ClaudeCode {
 
     @discardableResult
     static func send(_ prompt: String, model: String? = nil, timeout: TimeInterval = defaultTimeout,
+                     writtenInstructions: String? = nil,
                      completion: @escaping (Result<String, Error>) -> Void) -> RequestHandle {
         let handle = RequestHandle()
         DispatchQueue.global(qos: .userInitiated).async {
-            let result = Result { try run(prompt, model: model, timeout: timeout, handle: handle) }
+            let result = Result { try run(prompt, model: model, timeout: timeout, handle: handle, writtenInstructions: writtenInstructions) }
             DispatchQueue.main.async { completion(result) }
         }
         return handle
@@ -104,11 +105,26 @@ enum ClaudeCode {
         return args
     }
 
-    private static func run(_ prompt: String, model: String?, timeout: TimeInterval, handle: RequestHandle) throws -> String {
+    private static func run(_ prompt: String, model: String?, timeout: TimeInterval, handle: RequestHandle, writtenInstructions: String?) throws -> String {
         guard timeout.isFinite, timeout > 0 else { throw AppError("Claude timeout must be a positive finite number") }
         let process = Process()
         process.executableURL = URL(fileURLWithPath: "/usr/bin/env")
-        process.arguments = arguments(prompt: prompt, model: model)
+        var inputFile: UnsafeMutablePointer<FILE>?
+        defer { if let inputFile { fclose(inputFile) } }
+        if let writtenInstructions {
+            // An anonymous file avoids the OS argument-size limit for long passages.
+            guard let file = tmpfile() else { throw AppError("Could not prepare the question.") }
+            inputFile = file
+            let input = FileHandle(fileDescriptor: fileno(file), closeOnDealloc: false)
+            try input.write(contentsOf: Data(prompt.utf8))
+            try input.seek(toOffset: 0)
+            process.standardInput = input
+            process.arguments = ["claude", "-p", "--tools", "", "--strict-mcp-config",
+                                 "--system-prompt", writtenInstructions]
+        } else {
+            process.standardInput = FileHandle.nullDevice
+            process.arguments = arguments(prompt: prompt, model: model)
+        }
         // Run outside any project so no CLAUDE.md is picked up.
         process.currentDirectoryURL = FileManager.default.temporaryDirectory
         // `claude` is usually in ~/.local/bin, which may be missing from PATH.
@@ -121,8 +137,6 @@ enum ClaudeCode {
         env["CLAUDE_CODE_SKIP_PROMPT_HISTORY"] = "1"
         env.removeValue(forKey: "AUTOMATON_SESSION")
         process.environment = env
-        // Our own stdin is read for terminal commands; don't let claude take it.
-        process.standardInput = FileHandle.nullDevice
         let out = Pipe(), err = Pipe()
         process.standardOutput = out
         process.standardError = err

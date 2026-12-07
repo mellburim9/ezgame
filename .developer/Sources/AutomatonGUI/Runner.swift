@@ -28,6 +28,7 @@ final class Runner: ObservableObject {
         if let data = try? JSONEncoder().encode(history) { UserDefaults.standard.set(data, forKey: Self.historyKey) }
     }
     private var process: Process?
+    private var previewProcess: Process?
     @Published var inspectReading = false {
         didSet { send(inspectReading ? "inspect on" : "inspect off") }
     }
@@ -40,7 +41,7 @@ final class Runner: ObservableObject {
         return FileManager.default.isExecutableFile(atPath: beside.path) ? beside : nil
     }
 
-    func start(_ settings: Settings) {
+    func start(_ settings: Settings, prompt: String) {
         guard process == nil else { return }
         activity = ScanActivity(phase: .idle)
         log = ""
@@ -60,12 +61,17 @@ final class Runner: ObservableObject {
                 : "Waiting for a scan. Draw a circle above the question.")
             record(activity)
         }
+        updateWrittenPrompt(prompt)
         if inspectReading { send("inspect on") }
     }
 
     /// SIGINT, so the tool puts caps lock and browser accessibility back the way they were.
     func stop() {
         guard let process, process.isRunning else { return }
+        stop(process)
+    }
+
+    private func stop(_ process: Process) {
         process.terminate()
         DispatchQueue.global().asyncAfter(deadline: .now() + 2) {
             if process.isRunning { kill(process.processIdentifier, SIGKILL) }
@@ -74,6 +80,8 @@ final class Runner: ObservableObject {
 
     /// Changes which elements tick while running, the same as typing into the tool's terminal.
     func askAgain() { send("claude") }
+
+    func updateWrittenPrompt(_ text: String) { send("written-prompt " + Data(text.utf8).base64EncodedString()) }
 
     func setSelection(_ selection: String) { send(selection) }
 
@@ -85,8 +93,9 @@ final class Runner: ObservableObject {
     func previewHaptic(_ settings: Settings, event: String) {
         guard !running, !testing else { return }
         append("▶ Haptics test: rest a finger on the trackpad.\n")
-        testing = launch(["haptics", "--preview", event, "--tick-id", String(settings.tickID), "--click-id", String(settings.clickID)],
-                         input: nil) { [weak self] _ in self?.testing = false } != nil
+        previewProcess = launch(["haptics", "--preview", event, "--tick-id", String(settings.tickID), "--click-id", String(settings.clickID)],
+                         input: nil) { [weak self] _ in self?.testing = false; self?.previewProcess = nil }
+        testing = previewProcess != nil
     }
 
     func clearLog() {
@@ -97,9 +106,10 @@ final class Runner: ObservableObject {
 
     /// Called when the app quits.
     func terminate() {
-        guard let process, process.isRunning else { return }
-        stop()
-        process.waitUntilExit()
+        for child in [process, previewProcess].compactMap({ $0 }) where child.isRunning {
+            stop(child)
+            child.waitUntilExit()
+        }
     }
 
     private func launch(_ arguments: [String], input: Pipe?, onExit: @escaping @MainActor (Int32) -> Void) -> Process? {

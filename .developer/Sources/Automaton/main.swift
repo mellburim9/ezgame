@@ -86,6 +86,7 @@ func parseOptions(_ args: [String]) throws -> Options {
         switch a {
         case "-h", "--help", "help": o.command = "help"
         case "--fingers": o.fingers = max(1, try number(Int.self))
+        case "--written": break // Legacy launcher flag; the target now determines the mode.
         case "--source":
             let raw = try value()
             guard let source = Source(rawValue: raw) else { throw AppError("--source must be auto, ax or screen") }

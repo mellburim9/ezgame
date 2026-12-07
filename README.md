@@ -18,6 +18,12 @@ EZGame Preview reads a multiple-choice question when you draw a circle on your t
 
 If the log says *No complete question found*, check that the last choice is visible and draw the circle above the question in the same column. For a question embedded in an image, choose a screenshot source in **Scan**. If the question appears in the log but no answer arrives, open `claude` in Terminal and check that your account is signed in.
 
+## Written answers
+
+EZGame chooses the answer type when you draw the circle. For multiple choice, point just above the question. For written answers, start the circle just above the center of the blank or essay box, or inside it. The **Written Answers** window lets you edit the instruction sent with the scan.
+
+The first pulse confirms the screen read. After the second pulse, click the same field and press a typing key for each character. For a worksheet with several blanks, scan each blank separately. EZGame sends its position with the surrounding text so Claude can return just the words for that blank. For a multiline box, the assignment determines whether the response should be an essay. Written answers require Accessibility and Screen Recording permission, and the target must expose an editable field to macOS.
+
 ## Session controls
 
 | Action | Result |
