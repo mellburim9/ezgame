@@ -25,7 +25,28 @@ struct AutomatonApp: App {
 final class AppDelegate: NSObject, NSApplicationDelegate {
     @MainActor let runner = Runner()
 
+    private var quitMonitor: Any?
+
+    @MainActor func applicationWillFinishLaunching(_ notification: Notification) {
+        NSApp.setActivationPolicy(.accessory)
+        NotificationCenter.default.addObserver(self, selector: #selector(windowBecameKey(_:)),
+                                               name: NSWindow.didBecomeKeyNotification, object: nil)
+    }
+
+    @objc private func windowBecameKey(_ notification: Notification) {
+        // A minimized window can create its own Dock tile even for an accessory app.
+        guard let window = notification.object as? NSWindow, window.styleMask.contains(.miniaturizable) else { return }
+        window.styleMask.remove(.miniaturizable)
+    }
+
     @MainActor func applicationDidFinishLaunching(_ notification: Notification) {
+        NSApp.setActivationPolicy(.accessory)
+        quitMonitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { event in
+            let modifiers = event.modifierFlags.intersection([.command, .option, .control, .shift])
+            guard modifiers == .command, event.charactersIgnoringModifiers?.lowercased() == "q" || event.keyCode == 12 else { return event }
+            NSApp.terminate(nil)
+            return nil
+        }
         NSApp.applicationIconImage = Brand.image
         NSApp.activate(ignoringOtherApps: true)
     }
@@ -46,6 +67,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     @MainActor func applicationWillTerminate(_ notification: Notification) {
+        if let quitMonitor { NSEvent.removeMonitor(quitMonitor) }
+        NotificationCenter.default.removeObserver(self)
         runner.terminate()
     }
 }
